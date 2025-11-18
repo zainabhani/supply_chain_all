@@ -9,10 +9,20 @@ import json
 import yaml
 from pathlib import Path
 from typing import List, Dict
-from langchain_community.embeddings import HuggingFaceEmbeddings
-from langchain_community.vectorstores import FAISS
 from langchain.docstore.document import Document
 import sqlite3
+
+# Lazy import for HuggingFaceEmbeddings to avoid dependency issues
+try:
+    from langchain_community.embeddings import HuggingFaceEmbeddings
+    from langchain_community.vectorstores import FAISS
+    RAG_AVAILABLE = True
+except ImportError as e:
+    print(f"⚠️ RAG dependencies not available: {e}")
+    print("   Install with: pip install langchain-community sentence-transformers faiss-cpu")
+    RAG_AVAILABLE = False
+    HuggingFaceEmbeddings = None
+    FAISS = None
 
 class KnowledgeBaseRAG:
     def __init__(self, db_path: str = "supply_chain.db", vector_store_path: str = "vector_store"):
@@ -119,7 +129,7 @@ Performance Metrics: {perf_metrics}
         return documents
     
     def load_forecasting_knowledge(self) -> List[Document]:
-        """Load general forecasting domain knowledge"""
+        """Load general forecasting domain knowledge - UPDATED with new models"""
         print("📚 Loading forecasting domain knowledge...")
         
         knowledge_base = [
@@ -141,7 +151,7 @@ Common requirements:
 """
             },
             {
-                "title": "Model Selection Guidelines",
+                "title": "Model Selection Guidelines - UPDATED",
                 "content": """
 Choosing the right forecasting model:
 
@@ -153,6 +163,14 @@ LightGBM: Best for complex patterns with many features
 - Requires: Multiple features, sufficient data (100+ rows)
 - Use when: Non-linear patterns, feature engineering available
 
+CatBoost: Excellent for categorical data without encoding
+- Requires: Categorical features, mixed data types
+- Use when: Automatic categorical handling needed, missing data present
+
+Sklearn (HistGradientBoosting): Versatile for various data patterns
+- Requires: Clean features, manual encoding for categoricals
+- Use when: General purpose, Superstore-style data
+
 LSTM: Useful for capturing sequential dependencies in rich datasets
 - Requires: Longer history, normalized features, sequential windows
 - Use when: Long-term temporal relationships matter
@@ -160,43 +178,48 @@ LSTM: Useful for capturing sequential dependencies in rich datasets
 XGBoost: Powerful gradient boosting for structured data
 - Requires: Clean features, careful tuning
 - Use when: Strong tabular patterns exist
-
-TFT (Temporal Fusion Transformer): Advanced neural network
-- Requires: Large datasets (1000+ observations), multiple features
-- Use when: Complex temporal dependencies, attention needed
 """
             },
             {
-                "title": "Data Quality Requirements",
+                "title": "Data Quality Requirements - UPDATED",
                 "content": """
 Essential data quality checks:
 
-1. Missing Values: Maximum 10% missing data acceptable
+1. Missing Values: Maximum 10% missing data acceptable (CatBoost handles missing values well)
 2. Outliers: Detect and handle extreme values
 3. Data Types: Date columns as datetime, target as numeric
 4. Completeness: No gaps in time series
 5. Consistency: Same frequency throughout (daily, weekly, monthly)
 
-Common issues and fixes:
-- Missing dates: Interpolate or forward-fill
-- Outliers: Cap at percentiles or use robust methods
-- Mixed frequencies: Resample to consistent interval
+Model-specific considerations:
+- CatBoost: Handles categorical features automatically
+- Sklearn: Requires one-hot encoding for categoricals
+- LightGBM: Good with large datasets and numerical features
+- Prophet: Flexible with missing data and seasonality
 """
             },
             {
-                "title": "Forecast Horizon Guidelines",
+                "title": "New Model Capabilities",
                 "content": """
-Recommended forecast horizons by data frequency:
+Recent model additions and their strengths:
 
-Daily data: Up to 30-90 days ahead
-Weekly data: Up to 12-24 weeks ahead
-Monthly data: Up to 12-24 months ahead
+CatBoost Models:
+- Automatic categorical feature handling
+- Robust to missing values
+- No manual encoding required
+- Best for: Retail data with shop/category features
 
-Factors affecting horizon:
-- Model complexity (simpler = longer horizon possible)
-- Data quality (better quality = longer horizon)
-- Business requirements (demand planning vs tactical decisions)
-- Uncertainty tolerance (shorter = more accurate)
+Sklearn HistGradientBoosting:
+- Versatile for various data types
+- Well-documented and interpretable
+- Good for: Superstore weekly patterns, mixed data
+- Requires: Manual feature encoding
+
+Both models support:
+- Monthly and weekly forecasting
+- Multi-dimensional data (category/region/segment)
+- Feature importance analysis
+- Confidence interval estimation
 """
             }
         ]
@@ -229,10 +252,16 @@ Factors affecting horizon:
         
         # Create embeddings
         print("🔄 Creating embeddings (this may take a minute)...")
-        embeddings = HuggingFaceEmbeddings(
-            model_name="sentence-transformers/all-MiniLM-L6-v2",
-            model_kwargs={'device': 'cpu'}
-        )
+        if not RAG_AVAILABLE:
+            raise ImportError("RAG dependencies not available. Install with: pip install langchain-community sentence-transformers faiss-cpu")
+        
+        try:
+            embeddings = HuggingFaceEmbeddings(
+                model_name="sentence-transformers/all-MiniLM-L6-v2",
+                model_kwargs={'device': 'cpu'}
+            )
+        except ImportError as e:
+            raise ImportError(f"Failed to import HuggingFaceEmbeddings: {e}. This may be due to TensorFlow/Keras version conflicts. Try: pip install --upgrade google-protobuf protobuf")
         
         # Build FAISS vector store
         print("💾 Building FAISS vector store...")

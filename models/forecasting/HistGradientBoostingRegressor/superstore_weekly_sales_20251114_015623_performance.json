@@ -1,0 +1,19 @@
+{
+  "training_info": {
+    "best_iteration": 1821,
+    "n_features": 42,
+    "training_samples": 1821,
+    "validation_samples": 263
+  },
+  "validation_metrics": {
+    "rmse": 670.586613765618,
+    "r2": 0.8003494270075037,
+    "mape": 38.28750634034074
+  },
+  "data_leak_prevention": {
+    "seasonal_index_calculation": "historical_data_only",
+    "feature_engineering": "lagged_values_only",
+    "time_split": "strict_chronological",
+    "validation_strategy": "temporal_holdout"
+  }
+}

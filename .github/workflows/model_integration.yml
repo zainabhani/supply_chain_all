@@ -1,0 +1,296 @@
+# .github/workflows/model_integration.yml
+name: Automated Model Integration
+
+on:
+  push:
+    paths:
+      - 'models/**/model_config.yaml'
+      - 'models/**/executor.py'
+  pull_request:
+    paths:
+      - 'models/**/model_config.yaml'
+      - 'models/**/executor.py'
+  # Allows manual triggering for a specific model path
+  workflow_dispatch:
+    inputs:
+      model_path:
+        description: 'Path to model directory (e.g., models/new_model)'
+        required: true
+      dry_run:
+        description: 'Dry run (preview changes only)'
+        required: false
+        default: 'false'
+
+jobs:
+  # ============================================================================
+  # JOB 1: Validate Model Submission
+  # 1. Finds the specific model directories that triggered the workflow.
+  # 2. Validates the structure and schema of the model configuration.
+  # ============================================================================
+  validate-submission:
+    name: 🔍 Validate Model Submission
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Required to compare previous commit state in push/PR events
+          fetch-depth: 0
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          pip install pyyaml jsonschema
+      
+      - name: Find new/modified model configs
+        id: find_models
+        run: |
+          # Logic to determine model directories based on event type
+          if [ "${{ github.event_name }}" == "workflow_dispatch" ]; then
+            MODEL_DIRS="${{ github.event.inputs.model_path }}"
+          else
+            # For push/PR, compare commits to find changes
+            CHANGED_FILES=$(git diff --name-only ${{ github.event.before }} ${{ github.sha }})
+            MODEL_DIRS=$(echo "$CHANGED_FILES" | grep "models/.*/model_config.yaml" | xargs -I {} dirname {} | sort -u)
+          fi
+          
+          # Pass model directories to subsequent jobs
+          echo "model_dirs=${MODEL_DIRS}" >> $GITHUB_OUTPUT
+          echo "Found model directories: ${MODEL_DIRS}"
+      
+      - name: Validate model structure
+        # Runs a script to validate config structure and required files
+        run: |
+          python scripts/validate_model_submission.py \
+            --model-dirs "${{ steps.find_models.outputs.model_dirs }}"
+    
+    outputs:
+      # Export the list of model directories for downstream jobs
+      model_dirs: ${{ steps.find_models.outputs.model_dirs }}
+  
+  # ----------------------------------------------------------------------------
+  # JOB 2: Run Smart Model Registry
+  # Registers the model metadata in the central database/registry.
+  # ----------------------------------------------------------------------------
+  register-model:
+    name: 📝 Register Model in Database
+    needs: validate-submission
+    runs-on: ubuntu-latest
+    # Only run if models were found in the previous step
+    if: needs.validate-submission.outputs.model_dirs != ''
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+      
+      - name: Run Smart Model Registry
+        run: |
+          for model_dir in ${{ needs.validate-submission.outputs.model_dirs }}; do
+            echo "Registering model from: $model_dir"
+            python scripts/smart_model_registry.py \
+              --model-dir "$model_dir" \
+              --auto-detect
+          done
+      
+      - name: Upload registration report
+        uses: actions/upload-artifact@v3
+        with:
+          name: model-registration-report
+          path: .model_registry_reports/
+  
+  # ----------------------------------------------------------------------------
+  # JOB 3: Automated Integration
+  # Generates/updates necessary application code (e.g., adding model imports).
+  # ----------------------------------------------------------------------------
+  integrate-model:
+    name: 🔧 Automated Integration
+    needs: [validate-submission, register-model]
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+      
+      - name: Run integration automation (dry-run first)
+        run: |
+          for model_dir in ${{ needs.validate-submission.outputs.model_dirs }}; do
+            echo "Dry-run integration for: $model_dir"
+            # The dry-run step is important to show what changes *would* be made
+            python scripts/automated_model_integration.py \
+              --model-config "$model_dir/model_config.yaml" \
+              --dry-run
+          done
+      
+      - name: Run integration automation (actual)
+        # Only run the actual integration on push events, not pull requests
+        if: github.event_name != 'pull_request'
+        run: |
+          for model_dir in ${{ needs.validate-submission.outputs.model_dirs }}; do
+            echo "Integrating model from: $model_dir"
+            # This step is assumed to modify files in the repository
+            python scripts/automated_model_integration.py \
+              --model-config "$model_dir/model_config.yaml"
+          done
+      
+      - name: Create integration report
+        run: |
+          python scripts/generate_integration_report.py \
+            --output integration_report.md
+      
+      - name: Upload integration report
+        uses: actions/upload-artifact@v3
+        with:
+          name: integration-report
+          path: integration_report.md
+  
+  # ----------------------------------------------------------------------------
+  # JOB 4: Run Tests
+  # Verifies that the automated changes haven't broken the system.
+  # ----------------------------------------------------------------------------
+  test-integration:
+    name: 🧪 Test Integration
+    needs: integrate-model
+    runs-on: ubuntu-latest
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+        with:
+          # Checkout the head ref (the branch that was just integrated)
+          ref: ${{ github.head_ref || github.ref_name }} 
+      
+      - name: Set up Python
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.11'
+      
+      - name: Install dependencies
+        run: |
+          pip install -r requirements.txt
+          pip install pytest pytest-cov
+      
+      - name: Run integration tests
+        run: |
+          pytest tests/test_model_integration.py -v --tb=short \
+            --junitxml=test-results.xml \
+            --cov=app --cov-report=xml
+      
+      - name: Upload test results
+        uses: actions/upload-artifact@v3
+        if: always()
+        with:
+          name: test-results
+          path: test-results.xml
+      
+      - name: Upload coverage report
+        uses: codecov/codecov-action@v3
+        with:
+          file: ./coverage.xml
+          flags: integration-tests
+  
+  # ----------------------------------------------------------------------------
+  # JOB 5: Create Pull Request (if needed)
+  # If code was modified on a non-main branch, creates a PR for review.
+  # ----------------------------------------------------------------------------
+  create-pr:
+    name: 📤 Create Pull Request
+    needs: [integrate-model, test-integration]
+    runs-on: ubuntu-latest
+    # Run only on push to a non-main branch (e.g., 'develop')
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Create Pull Request
+        uses: peter-evans/create-pull-request@v5
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          commit-message: |
+            chore: Automated model integration
+            
+            - Integrated new model(s)
+            - Updated system files via automation
+            - All tests passing
+          title: 'chore: Automated Model Integration'
+          body: |
+            ## Automated Model Integration
+            
+            This PR was automatically created by the model integration workflow after a model was submitted.
+            
+            ### Changes
+            - ✅ Model registered in database
+            - ✅ Executor integrated (automated code changes)
+            - ✅ System files updated (11+ files)
+            - ✅ Tests passing
+            
+            ### Review Checklist
+            - [ ] Review generated code changes
+            - [ ] Verify model configuration
+            - [ ] Check test results
+            - [ ] Approve and merge
+            
+            See attached integration report for details.
+          branch: automated-integration-${{ github.sha }}
+          delete-branch: true
+  
+  # ----------------------------------------------------------------------------
+  # JOB 6: Deploy (on main branch)
+  # Final step in the pipeline, triggered by a successful push to main.
+  # ----------------------------------------------------------------------------
+  deploy:
+    name: 🚀 Deploy to Production
+    needs: test-integration
+    runs-on: ubuntu-latest
+    # Run only on push to the 'main' branch
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Deploy to production
+        run: |
+          echo "Deploying to production..."
+          # Add your production deployment steps here (e.g., Docker, K8s, Serverless)
+      
+          - name: Send Deployment Success Email
+          uses: dawidd6/action-send-mail@v3
+          if: success() # Only send if the deployment job succeeds
+          with:
+            server_address: smtp.gmail.com # Example: Use your email provider's SMTP
+            server_port: 465
+            username: ${{secrets.EMAIL_USERNAME}}
+            password: ${{secrets.EMAIL_PASSWORD}}
+            subject: ✅ ML Deployment Success: Model Integration
+            to: developer-team@example.com
+            body: |
+              The Automated Model Integration workflow successfully deployed the changes to production.
+              
+              Repository: ${{ github.repository }}
+              Commit: ${{ github.sha }}
+              View the run details: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}

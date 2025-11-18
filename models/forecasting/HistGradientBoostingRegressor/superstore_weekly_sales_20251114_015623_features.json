@@ -1,0 +1,101 @@
+{
+  "feature_names": [
+    "Category",
+    "Region",
+    "Segment",
+    "Year",
+    "Week",
+    "Quarter",
+    "Discount",
+    "Week_sin",
+    "Week_cos",
+    "Month_sin",
+    "Month_cos",
+    "is_q4",
+    "is_year_end",
+    "profit_margin",
+    "avg_discount",
+    "sales_per_quantity",
+    "sales_lag_1",
+    "sales_lag_2",
+    "sales_lag_4",
+    "sales_lag_8",
+    "sales_lag_13",
+    "sales_lag_52",
+    "roll_mean_4",
+    "roll_std_4",
+    "roll_mean_8",
+    "roll_std_8",
+    "roll_mean_13",
+    "roll_std_13",
+    "roll_mean_26",
+    "roll_std_26",
+    "category_avg_sales",
+    "category_std_sales",
+    "region_avg_sales",
+    "region_std_sales",
+    "segment_avg_sales",
+    "cat_reg_seg_avg",
+    "cat_reg_seg_std",
+    "expanding_mean",
+    "expanding_std",
+    "seasonal_index",
+    "yoy_growth",
+    "wow_growth"
+  ],
+  "categorical_features": [
+    "Category",
+    "Region",
+    "Segment",
+    "Year",
+    "Quarter",
+    "is_q4",
+    "is_year_end"
+  ],
+  "feature_groups": {
+    "lag_features": [
+      "sales_lag_1",
+      "sales_lag_2",
+      "sales_lag_4",
+      "sales_lag_8",
+      "sales_lag_13",
+      "sales_lag_52"
+    ],
+    "rolling_stats": [
+      "roll_mean_4",
+      "roll_std_4",
+      "roll_mean_8",
+      "roll_std_8",
+      "roll_mean_13",
+      "roll_std_13",
+      "roll_mean_26",
+      "roll_std_26"
+    ],
+    "expanding_stats": [
+      "expanding_mean",
+      "expanding_std"
+    ],
+    "temporal_features": [
+      "Year",
+      "Week",
+      "Quarter",
+      "Week_sin",
+      "Week_cos",
+      "Month_sin",
+      "Month_cos",
+      "is_year_end",
+      "sales_lag_1",
+      "sales_lag_2",
+      "sales_lag_4",
+      "sales_lag_8",
+      "sales_lag_13",
+      "sales_lag_52",
+      "seasonal_index"
+    ],
+    "seasonal_features": [
+      "is_q4",
+      "seasonal_index",
+      "yoy_growth"
+    ]
+  }
+}

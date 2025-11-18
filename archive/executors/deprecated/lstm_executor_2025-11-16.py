@@ -19,7 +19,7 @@ from app.services.inference.base_model_executor import (
 
 logger = logging.getLogger(__name__)
 
-@register_executor(ModelType.LSTM)
+# LSTM DISABLED: @register_executor(ModelType.LSTM)
 class LSTMExecutor(BaseModelExecutor):
     """LSTM model executor with robust sequence handling and comprehensive debugging"""
     
@@ -35,9 +35,90 @@ class LSTMExecutor(BaseModelExecutor):
         try:
             import tensorflow as tf
             
-            # Load the model
-            self.model = tf.keras.models.load_model(model_path, compile=False)
-            logger.info(f"✅ LSTM model loaded: {model_path}")
+            # Clear any existing Keras session to avoid conflicts
+            tf.keras.backend.clear_session()
+            
+            # Try loading with compatibility handling for old Keras models
+            # Old Keras models may have 'batch_shape' in InputLayer config which is deprecated in Keras 3.x
+            try:
+                # First, try standard loading
+                self.model = tf.keras.models.load_model(model_path, compile=False)
+                logger.info(f"✅ LSTM model loaded: {model_path}")
+            except Exception as load_error:
+                error_str = str(load_error)
+                
+                # Check if it's the batch_shape compatibility issue (Keras 2.x -> 3.x migration)
+                if 'batch_shape' in error_str or 'Unrecognized keyword arguments' in error_str:
+                    logger.warning(f"⚠️ Model uses deprecated Keras format (batch_shape). Attempting compatibility fix...")
+                    
+                    # Method 1: Patch InputLayer.from_config to filter out batch_shape
+                    try:
+                        from tensorflow.keras.layers import InputLayer
+                        original_from_config = InputLayer.from_config
+                        
+                        def patched_from_config(config):
+                            """Remove batch_shape from config before deserialization"""
+                            config = config.copy()
+                            config.pop('batch_shape', None)
+                            return original_from_config(config)
+                        
+                        # Temporarily patch the method
+                        InputLayer.from_config = staticmethod(patched_from_config)
+                        
+                        try:
+                            self.model = tf.keras.models.load_model(model_path, compile=False)
+                            logger.info(f"✅ LSTM model loaded with patched InputLayer: {model_path}")
+                        finally:
+                            # Restore original method
+                            InputLayer.from_config = original_from_config
+                            
+                    except Exception as patch_error:
+                        logger.warning(f"⚠️ Patching method failed: {patch_error}. Trying alternative approach...")
+                        
+                        # Method 2: Extract model config from HDF5 and rebuild without batch_shape
+                        try:
+                            import h5py
+                            import json
+                            
+                            # Read model config from HDF5 file
+                            with h5py.File(model_path, 'r') as f:
+                                if 'model_config' in f.attrs:
+                                    model_config_str = f.attrs['model_config']
+                                    if isinstance(model_config_str, bytes):
+                                        model_config_str = model_config_str.decode('utf-8')
+                                    
+                                    config_dict = json.loads(model_config_str)
+                                    
+                                    # Recursively remove batch_shape from all layer configs
+                                    def clean_config(obj):
+                                        if isinstance(obj, dict):
+                                            obj.pop('batch_shape', None)
+                                            for key, value in obj.items():
+                                                clean_config(value)
+                                        elif isinstance(obj, list):
+                                            for item in obj:
+                                                clean_config(item)
+                                    
+                                    clean_config(config_dict)
+                                    
+                                    # Rebuild model from cleaned config
+                                    self.model = tf.keras.models.model_from_json(json.dumps(config_dict))
+                                    
+                                    # Load weights from the original file
+                                    # We need to load from the 'model_weights' group in HDF5
+                                    self.model.load_weights(model_path)
+                                    
+                                    logger.info(f"✅ LSTM model loaded with cleaned config: {model_path}")
+                                else:
+                                    raise Exception("Could not find model_config in HDF5 file")
+                                    
+                        except Exception as h5py_error:
+                            logger.error(f"❌ HDF5 extraction failed: {h5py_error}")
+                            logger.error(f"❌ Original error: {load_error}")
+                            raise load_error  # Re-raise original error
+                else:
+                    # It's a different error, re-raise it
+                    raise load_error
             
             # Log model architecture
             try:

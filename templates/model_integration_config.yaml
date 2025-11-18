@@ -1,0 +1,41 @@
+# Model Integration Configuration Template
+# Use this template to configure model integration via config file
+
+model_name: "MyModel_Forecaster"
+model_type: "mymodel"
+target_column: "sales"
+frequency: "daily"  # Options: daily, weekly, monthly
+
+# File extensions for model files
+file_extensions:
+  - ".pkl"
+  - ".mymodel"
+
+# Business-friendly term for LLM services
+business_term: "intelligent forecasting system"
+
+# Executor class name (auto-generated if not provided)
+executor_class_name: "MyModelExecutor"
+
+# Model name aliases for rule engine
+model_aliases:
+  - "mymodel"
+  - "mymodel_regression"
+  - "mm"
+
+# Required columns for the model
+required_columns:
+  - "date"
+  - "sales"
+  - "category"  # Optional: add additional required columns
+
+# Optional: Additional configuration
+metadata:
+  description: "MyModel for forecasting sales data"
+  version: "1.0.0"
+  author: "Your Name"
+  features:
+    - "Temporal patterns"
+    - "Trend detection"
+    - "Seasonality handling"
+

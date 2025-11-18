@@ -88,7 +88,7 @@ class ModelInferenceService:
                     ModelType.LIGHTGBM: ['.txt', '.lgb', '.model'],
                     ModelType.PROPHET: ['.pkl', '.pickle', '.json'],
                     ModelType.LSTM: ['.h5', '.keras', '.pt'],
-                    ModelType.XGBOOST: ['.json', '.model', '.ubj']
+                    ModelType.XGBOOST: ['.joblib', '.pkl', '.pickle', '.json', '.model', '.ubj']
                 }
                 
                 possible_extensions = extensions.get(metadata.model_type, ['.pkl'])

@@ -70,6 +70,7 @@ class RuleManager:
             'available_features': list(available_features)
         }
 
+
     def verify_rules_with_sample_data(self, model_info: Dict[str, Any], rules: List[Dict[str, Any]]) -> Dict[str, Any]:
         """
         Verify generated rules work with typical dataset patterns

@@ -1,0 +1,24 @@
+model_name: TestModel_Forecaster
+model_type: testmodel
+target_column: revenue
+frequency: monthly
+file_extensions:
+- .pkl
+- .test
+business_term: testmodel forecasting system
+executor_class_name: TestModelExecutor
+model_aliases:
+- testmodel
+- testmodel_regression
+- testmodel
+required_columns:
+- date
+- revenue
+metadata:
+  description: TestModel_Forecaster for monthly revenue forecasting
+  version: 1.0.0
+  created: '2025-11-14'
+  features:
+  - Temporal patterns
+  - Trend detection
+  - Seasonality handling

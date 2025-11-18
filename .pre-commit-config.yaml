@@ -1,0 +1,27 @@
+# Pre-commit framework configuration
+# Install with: pip install pre-commit && pre-commit install
+
+repos:
+  - repo: local
+    hooks:
+      - id: validate-model-integration
+        name: Validate Model Integration
+        entry: python scripts/validate_model_integration.py --check-staged --strict
+        language: system
+        files: |
+          (executors/.*_executor\.py|base_model_executor\.py|feature_engineering\.py|model_inference_service\.py|rule_engine\.py|shared_utils\.py|model_repository\.py|interpretation_service\.py|simplified_forecast_agent\.py|rag_setup\.py)
+        pass_filenames: false
+        always_run: false
+
+  # Optional: Add other pre-commit hooks
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v4.5.0
+    hooks:
+      - id: trailing-whitespace
+      - id: end-of-file-fixer
+      - id: check-yaml
+      - id: check-added-large-files
+        args: ['--maxkb=1000']
+      - id: check-json
+      - id: check-merge-conflict
+

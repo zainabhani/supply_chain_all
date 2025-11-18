@@ -7,6 +7,7 @@ import json
 import hashlib
 from typing import Dict, List, Any, Optional
 import logging
+import pandas as pd  # Required for pd.DataFrame type hints
 
 # In rule_engine_service.py
 from app.services.shared_utils import (
@@ -131,10 +132,19 @@ class RuleEngineService:
                 }
             
             # Step 4: Determine if we can proceed
+            # Allow proceeding if validation passed OR if we have warnings (not errors) and a model is selected
+            has_errors = len(validation_result.get('errors', [])) > 0
+            has_warnings_only = len(validation_result.get('warnings', [])) > 0 and not has_errors
+            has_model = model_recommendations.get('top_recommendation') is not None
+            
             can_proceed = (
-                validation_result['valid'] and 
-                model_recommendations.get('top_recommendation') is not None
+                (validation_result['valid'] or has_warnings_only) and 
+                has_model
             )
+            
+            # Log the decision
+            if has_warnings_only:
+                logger.info(f"⚠️ Validation has warnings but proceeding with model: {model_recommendations.get('top_recommendation')}")
             
             # Step 5: Create the summary that the demo expects
             if can_proceed:
@@ -424,85 +434,137 @@ class RuleEngineService:
         self,
         dataset_info: Dict[str, Any],
         validation_result: Dict[str, Any],
-        available_models: List[Dict[str, Any]]
+        available_models: List[Dict[str, Any]],
+        data: Optional[pd.DataFrame] = None,
+        user_preferences: Optional[Dict[str, Any]] = None
     ) -> List[Dict[str, Any]]:
         """
         Get intelligent model recommendations based on dataset characteristics
+        Enhanced with time series analysis, computational tradeoffs, and user preferences
         
         Args:
             dataset_info: Dataset information
             validation_result: Validation results from rule engine
             available_models: List of available models from KB
+            data: Optional DataFrame for time series analysis
+            user_preferences: Optional user preferences (prefer_speed, prefer_accuracy, etc.)
         
         Returns:
-            List of recommended models with scores
+            List of recommended models with enhanced scores
         """
         try:
-            recommendations = []
-            
-            # Extract dataset characteristics
-            row_count = dataset_info.get('row_count', 0)
-            frequency = dataset_info.get('frequency', 'unknown')
-            columns = dataset_info.get('columns', [])
-            
-            # Score each model
-            for model in available_models:
-                score = 0
-                reasons = []
+            # Try to use enhanced selection if available
+            try:
+                from app.services.knowledge_base_services.core.model_selection_enhancer import ModelSelectionEnhancer
+                enhancer = ModelSelectionEnhancer()
                 
-                model_name = model.get('model_name', 'Unknown')
+                # Get enhanced recommendations
+                enhanced_result = enhancer.get_enhanced_recommendations(
+                    available_models,
+                    dataset_info,
+                    data,
+                    user_preferences
+                )
                 
-                # Rule 1: Prophet for time series with seasonality
-                if model_name == 'Prophet':
-                    if frequency in ['daily', 'weekly', 'monthly']:
-                        score += 30
-                        reasons.append("Good for seasonal patterns")
-                    if row_count >= 50:
-                        score += 20
-                        reasons.append("Sufficient data for Prophet")
+                # Convert to expected format
+                recommendations = []
+                for scored_model in enhanced_result['scored_models']:
+                    recommendations.append({
+                        'model_name': scored_model['model_name'],
+                        'model_type': scored_model['model_type'],
+                        'score': scored_model['total_score'],
+                        'confidence': scored_model['confidence'],
+                        'reasons': scored_model['reasons'],
+                        'status': scored_model['status'],
+                        'data_size_score': scored_model.get('data_size_score', 0),
+                        'ts_characteristics_score': scored_model.get('ts_characteristics_score', 0),
+                        'computational_score': scored_model.get('computational_score', 0),
+                        'user_preference_score': scored_model.get('user_preference_score', 0),
+                        'time_series_characteristics': enhanced_result.get('time_series_characteristics', {})
+                    })
                 
-                # Rule 3: LightGBM for feature-rich datasets
-                elif model_name == 'LightGBM':
-                    if len(columns) > 3:
-                        score += 30
-                        reasons.append("Leverages multiple features")
-                    if row_count >= 100:
-                        score += 20
-                        reasons.append("Sufficient data for tree models")
+                logger.info(f"✅ Generated {len(recommendations)} enhanced model recommendations")
+                return recommendations
                 
-                # Rule 4: TFT for complex patterns
-                elif 'TFT' in model_name or 'Temporal' in model_name:
-                    if row_count >= 500:
-                        score += 35
-                        reasons.append("Sufficient data for deep learning")
-                    if len(columns) > 5:
-                        score += 15
-                        reasons.append("Can handle complex feature sets")
-                
-                # General rules
-                if validation_result.get('valid', False):
-                    score += 10
-                    reasons.append("Data passed validation")
-                
-                # Add to recommendations
-                recommendations.append({
-                    'model_name': model_name,
-                    'model_type': model.get('model_type', 'Unknown'),
-                    'score': score,
-                    'confidence': min(score / 100, 0.95),
-                    'reasons': reasons,
-                    'status': 'recommended' if score >= 40 else 'compatible' if score >= 20 else 'not_recommended'
-                })
-            
-            # Sort by score
-            recommendations.sort(key=lambda x: x['score'], reverse=True)
-            
-            logger.info(f"Generated {len(recommendations)} model recommendations")
-            return recommendations
+            except ImportError:
+                logger.warning("⚠️ Enhanced model selection not available, using basic scoring")
+                # Fallback to basic scoring
+                return self._get_basic_recommendations(dataset_info, validation_result, available_models)
             
         except Exception as e:
             logger.error(f"Error generating recommendations: {e}")
+            import traceback
+            logger.error(traceback.format_exc())
             return []
+    
+    def _get_basic_recommendations(
+        self,
+        dataset_info: Dict[str, Any],
+        validation_result: Dict[str, Any],
+        available_models: List[Dict[str, Any]]
+    ) -> List[Dict[str, Any]]:
+        """Basic model recommendations (fallback)"""
+        recommendations = []
+        
+        # Extract dataset characteristics
+        row_count = dataset_info.get('row_count', 0)
+        frequency = dataset_info.get('frequency', 'unknown')
+        columns = dataset_info.get('columns', [])
+        
+        # Score each model
+        for model in available_models:
+            score = 0
+            reasons = []
+            
+            model_name = model.get('model_name', 'Unknown')
+            
+            # Rule 1: Prophet for time series with seasonality
+            if model_name == 'Prophet':
+                if frequency in ['daily', 'weekly', 'monthly']:
+                    score += 30
+                    reasons.append("Good for seasonal patterns")
+                if row_count >= 50:
+                    score += 20
+                    reasons.append("Sufficient data for Prophet")
+            
+            # Rule 3: LightGBM for feature-rich datasets
+            elif model_name == 'LightGBM':
+                if len(columns) > 3:
+                    score += 30
+                    reasons.append("Leverages multiple features")
+                if row_count >= 100:
+                    score += 20
+                    reasons.append("Sufficient data for tree models")
+            
+            # Rule 4: TFT for complex patterns
+            elif 'TFT' in model_name or 'Temporal' in model_name:
+                if row_count >= 500:
+                    score += 35
+                    reasons.append("Sufficient data for deep learning")
+                if len(columns) > 5:
+                    score += 15
+                    reasons.append("Can handle complex feature sets")
+            
+            # General rules
+            if validation_result.get('valid', False):
+                score += 10
+                reasons.append("Data passed validation")
+            
+            # Add to recommendations
+            recommendations.append({
+                'model_name': model_name,
+                'model_type': model.get('model_type', 'Unknown'),
+                'score': score,
+                'confidence': min(score / 100, 0.95),
+                'reasons': reasons,
+                'status': 'recommended' if score >= 40 else 'compatible' if score >= 20 else 'not_recommended'
+            })
+        
+        # Sort by score
+        recommendations.sort(key=lambda x: x['score'], reverse=True)
+        
+        logger.info(f"Generated {len(recommendations)} basic model recommendations")
+        return recommendations
 
     def validate_dataset(self, dataset_info: Dict[str, Any]) -> Dict[str, Any]:
         """

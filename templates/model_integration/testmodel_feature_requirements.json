@@ -1,0 +1,51 @@
+{
+  "TestModel_Forecaster": {
+    "type": "testmodel",
+    "required_columns": [
+      "date",
+      "revenue"
+    ],
+    "target_column": "revenue",
+    "feature_engineering": "basic",
+    "preprocessing": "none",
+    "frequency": "monthly",
+    "column_mapping": {
+      "date_columns": "date",
+      "target_columns": "revenue"
+    },
+    "metadata_based": {
+      "aggregation": {
+        "level": "monthly",
+        "grouping": [
+          "date"
+        ],
+        "methods": {
+          "revenue": "sum"
+        }
+      },
+      "temporal_features": [
+        "month",
+        "quarter",
+        "year"
+      ],
+      "lag_features": [
+        1,
+        7,
+        30
+      ],
+      "rolling_windows": [
+        7,
+        30
+      ],
+      "rolling_metrics": [
+        "mean",
+        "std"
+      ],
+      "categorical_features": [],
+      "preprocessing": {
+        "categorical_encoding": "none",
+        "numeric_scaling": "none"
+      }
+    }
+  }
+}

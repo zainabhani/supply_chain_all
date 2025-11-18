@@ -1,0 +1,340 @@
+# templates/model_config_template.yaml
+# =============================================================================
+# Model Configuration Template for AI Engineers
+# =============================================================================
+# 
+# INSTRUCTIONS:
+# 1. Copy this template to your model directory: models/your_model/model_config.yaml
+# 2. Fill in all required fields
+# 3. Place your trained model files in the same directory
+# 4. Create your executor file: models/your_model/executor.py
+# 5. Commit and push - automation will handle the rest!
+#
+# =============================================================================
+
+# BASIC MODEL INFORMATION (REQUIRED)
+# -----------------------------------------------------------------------------
+model_name: "Your_Model_Forecaster"  # Must match database registration
+model_type: "your_model"              # Lowercase, use underscores
+version: "1.0.0"                       # Semantic versioning
+
+# MODEL FILE CONFIGURATION (REQUIRED)
+# -----------------------------------------------------------------------------
+file_extensions:
+  - ".pkl"        # Primary extension
+  - ".joblib"     # Alternative extensions
+  - ".h5"         # (if applicable)
+
+model_files:
+  primary: "your_model.pkl"           # Main model file
+  schema: "your_model_feature_schema.json"  # Feature schema (optional but recommended)
+  metadata: "your_model_metadata.json"       # Model metadata (optional)
+
+# BUSINESS CONTEXT (REQUIRED FOR LLM)
+# -----------------------------------------------------------------------------
+business_terms:
+  technical: "your_model"                    # Technical name used in code
+  business: "intelligent forecasting system" # User-facing business term
+  description: "Advanced machine learning model for supply chain forecasting"
+
+# Use this section to define how technical terms should be translated for business users
+technical_to_business:
+  your_model: "intelligent forecasting system"
+  gradient_boosting: "progressive learning algorithm"
+  categorical_features: "category-based patterns"
+  # Add more term mappings as needed
+
+# MODEL ALIASES (REQUIRED)
+# -----------------------------------------------------------------------------
+# All variations of your model name that might be used
+aliases:
+  - "yourmodel"
+  - "your-model"
+  - "your_model_v1"
+  # Add more aliases as needed
+
+# DATA REQUIREMENTS (REQUIRED)
+# -----------------------------------------------------------------------------
+required_columns:
+  - "date"
+  - "sales"
+  - "shop_id"
+  # Add all required columns
+
+target_column: "sales"  # The column to predict
+
+optional_columns:
+  - "promotion"
+  - "holiday"
+  # Add optional enhancement columns
+
+# DATA FREQUENCY (REQUIRED)
+# -----------------------------------------------------------------------------
+frequency: "daily"  # Options: "daily", "weekly", "monthly", "quarterly", "yearly"
+
+# Supported date formats
+date_formats:
+  - "%Y-%m-%d"
+  - "%d/%m/%Y"
+  - "%m/%d/%Y"
+
+# FEATURE ENGINEERING (REQUIRED)
+# -----------------------------------------------------------------------------
+feature_engineering: "extensive_lags"  # Options: "basic", "extensive_lags", "monthly_lags", "custom"
+
+preprocessing: "categorical_encoding"  # Options: "none", "categorical_encoding", "normalization", "standardization"
+
+# If feature_engineering is "custom", specify details
+custom_features:
+  lags: [1, 2, 3, 7, 14, 30]
+  rolling_windows: [7, 14, 30]
+  rolling_metrics: ["mean", "std", "median"]
+  categorical_encoding_method: "label"  # Options: "label", "onehot", "target"
+
+# COLUMN MAPPING (REQUIRED)
+# -----------------------------------------------------------------------------
+# Maps semantic meaning to actual column names
+column_mapping:
+  date_columns: "date"
+  target_columns: "sales"
+  entity_columns: "shop_id"  # Optional: for grouped forecasting
+  business_columns: []       # Optional: business context columns
+  numeric_columns: []        # Optional: additional numeric features
+
+# MODEL CAPABILITIES (REQUIRED FOR RAG)
+# -----------------------------------------------------------------------------
+use_cases:
+  - "daily sales forecasting"
+  - "inventory optimization"
+  - "demand prediction with multiple categories"
+  # Describe what this model is good for
+
+strengths:
+  - "Handles categorical features well"
+  - "Fast training and inference"
+  - "Robust to missing data"
+  - "Good for short-term forecasts (1-30 days)"
+  # List model's key advantages
+
+requirements:
+  - "Minimum 90 days of historical data"
+  - "Daily frequency data"
+  - "At least one categorical column (shop/store/location)"
+  # List data requirements
+
+limitations:
+  - "Not suitable for long-term forecasts (>90 days)"
+  - "Requires categorical features for best performance"
+  # Be honest about limitations
+
+# PERFORMANCE METRICS (OPTIONAL BUT RECOMMENDED)
+# -----------------------------------------------------------------------------
+performance:
+  training_dataset_size: 100000  # Number of samples
+  training_duration_minutes: 15
+  inference_time_ms: 50  # Per prediction
+  
+  metrics:
+    mae: 125.43
+    rmse: 187.62
+    mape: 8.5  # percentage
+    r2_score: 0.87
+  
+  benchmark_dataset: "retail_sales_2024"
+  evaluation_date: "2024-11-01"
+
+# MODEL HYPERPARAMETERS (OPTIONAL - FOR DOCUMENTATION)
+# -----------------------------------------------------------------------------
+hyperparameters:
+  learning_rate: 0.01
+  n_estimators: 100
+  max_depth: 7
+  # Add your model's hyperparameters
+
+# DEPLOYMENT CONFIGURATION (OPTIONAL)
+# -----------------------------------------------------------------------------
+deployment:
+  min_python_version: "3.8"
+  max_python_version: "3.11"
+  
+  dependencies:
+    - "lightgbm>=3.3.0"
+    - "pandas>=1.5.0"
+    - "numpy>=1.21.0"
+  
+  hardware_requirements:
+    min_ram_gb: 4
+    min_cpu_cores: 2
+    gpu_required: false
+  
+  scaling:
+    supports_batch_inference: true
+    max_batch_size: 10000
+    supports_streaming: false
+
+# CONTACT & MAINTENANCE (REQUIRED)
+# -----------------------------------------------------------------------------
+maintainer:
+  name: "Your Name"
+  email: "your.email@company.com"
+  team: "Data Science Team"
+
+repository:
+  url: "https://github.com/your-org/your-model"
+  documentation: "https://docs.your-model.com"
+
+# Version history
+changelog:
+  - version: "1.0.0"
+    date: "2024-11-14"
+    changes:
+      - "Initial release"
+      - "Supports daily forecasting"
+  # Add version history
+
+# TESTING CONFIGURATION (OPTIONAL)
+# -----------------------------------------------------------------------------
+testing:
+  test_data_path: "tests/data/sample_data.csv"
+  expected_output_path: "tests/data/expected_output.csv"
+  
+  validation_checks:
+    - "output_shape_matches"
+    - "no_nan_predictions"
+    - "predictions_within_reasonable_range"
+  
+  performance_thresholds:
+    max_mae: 150.0
+    min_r2_score: 0.80
+
+# INTEGRATION FLAGS (AUTOMATICALLY SET BY AUTOMATION)
+# -----------------------------------------------------------------------------
+integration_status:
+  validated: false
+  registered: false
+  executor_verified: false
+  system_files_updated: false
+  tests_passing: false
+  deployed: false
+  
+  last_updated: null
+  integrated_by: null
+
+---
+# =============================================================================
+# JSON SCHEMA FOR VALIDATION
+# =============================================================================
+# This schema is used by scripts/validate_model_submission.py
+
+$schema: "http://json-schema.org/draft-07/schema#"
+title: "Model Configuration Schema"
+type: object
+
+required:
+  - model_name
+  - model_type
+  - version
+  - file_extensions
+  - business_terms
+  - aliases
+  - required_columns
+  - target_column
+  - frequency
+  - feature_engineering
+  - preprocessing
+  - column_mapping
+  - use_cases
+  - strengths
+  - requirements
+  - maintainer
+
+properties:
+  model_name:
+    type: string
+    pattern: "^[A-Z][a-zA-Z0-9_]*$"
+    description: "Model name in PascalCase"
+  
+  model_type:
+    type: string
+    pattern: "^[a-z][a-z0-9_]*$"
+    description: "Model type in lowercase with underscores"
+  
+  version:
+    type: string
+    pattern: "^\\d+\\.\\d+\\.\\d+$"
+    description: "Semantic version (X.Y.Z)"
+  
+  file_extensions:
+    type: array
+    items:
+      type: string
+      pattern: "^\\.[a-z0-9]+$"
+    minItems: 1
+  
+  business_terms:
+    type: object
+    required: ["technical", "business"]
+    properties:
+      technical:
+        type: string
+      business:
+        type: string
+  
+  aliases:
+    type: array
+    items:
+      type: string
+    minItems: 1
+  
+  required_columns:
+    type: array
+    items:
+      type: string
+    minItems: 1
+  
+  target_column:
+    type: string
+  
+  frequency:
+    type: string
+    enum: ["daily", "weekly", "monthly", "quarterly", "yearly"]
+  
+  feature_engineering:
+    type: string
+    enum: ["basic", "extensive_lags", "monthly_lags", "custom", "none"]
+  
+  preprocessing:
+    type: string
+    enum: ["none", "categorical_encoding", "normalization", "standardization", "custom"]
+  
+  column_mapping:
+    type: object
+    required: ["date_columns", "target_columns"]
+  
+  use_cases:
+    type: array
+    items:
+      type: string
+    minItems: 1
+  
+  strengths:
+    type: array
+    items:
+      type: string
+    minItems: 1
+  
+  requirements:
+    type: array
+    items:
+      type: string
+    minItems: 1
+  
+  maintainer:
+    type: object
+    required: ["name", "email"]
+    properties:
+      name:
+        type: string
+      email:
+        type: string
+        format: email

@@ -1,0 +1,105 @@
+{
+  "model_identity": {
+    "id": "superstore_weekly_sales_20251114_015623",
+    "name": "HistGradientBoostingRegressor",
+    "type": "hist_gradient_boosting",
+    "domain": "retail_supply_chain",
+    "forecasting_frequency": "weekly",
+    "created_at": "20251114_015623"
+  },
+  "use_case_profile": {
+    "forecasting_type": "weekly_sales",
+    "granularity": "category_region_segment_level",
+    "horizon": "single_week",
+    "target_entity": "product_categories_by_region_segment",
+    "best_for": [
+      "weekly_inventory_planning",
+      "category_performance_tracking",
+      "regional_demand_forecasting",
+      "segment_based_planning",
+      "promotional_effectiveness"
+    ],
+    "not_recommended_for": [
+      "long_term_strategic_planning",
+      "annual_budgeting",
+      "new_category_forecasting",
+      "store_level_predictions"
+    ]
+  },
+  "performance_profile": {
+    "accuracy_metrics": {
+      "r2_score": 0.8003494270075037,
+      "rmse": 670.586613765618,
+      "mape": 38.28750634034074,
+      "confidence_level": "medium"
+    },
+    "training_quality": {
+      "best_iteration": 1821,
+      "convergence_status": "completed",
+      "data_sufficiency": "good"
+    }
+  },
+  "technical_specifications": {
+    "input_requirements": {
+      "required_entities": [
+        "Category",
+        "Region",
+        "Segment",
+        "Week",
+        "Year"
+      ],
+      "minimum_history": "52_weeks",
+      "feature_set": "weekly_temporal_lags",
+      "data_frequency": "weekly"
+    },
+    "feature_dependencies": {
+      "critical_features": {},
+      "temporal_features": [
+        "Year",
+        "Week",
+        "Quarter",
+        "Week_sin",
+        "Week_cos",
+        "Month_sin",
+        "Month_cos",
+        "is_year_end",
+        "sales_lag_1",
+        "sales_lag_2",
+        "sales_lag_4",
+        "sales_lag_8",
+        "sales_lag_13",
+        "sales_lag_52",
+        "seasonal_index"
+      ],
+      "entity_features": [],
+      "seasonal_features": [
+        "is_q4",
+        "seasonal_index",
+        "yoy_growth"
+      ]
+    },
+    "compatibility": {
+      "entity_coverage": "trained_entities_only",
+      "time_period": "historical_weekly_patterns",
+      "seasonality_handling": "weekly_yearly"
+    }
+  },
+  "operational_profile": {
+    "inference_speed": "very_fast",
+    "resource_requirements": "low",
+    "update_frequency": "weekly_retraining",
+    "stability": "high"
+  },
+  "business_value": {
+    "typical_accuracy": "80.0% variance explained",
+    "error_magnitude": "\u00b1670.6 units weekly",
+    "forecast_horizon": "single_week",
+    "suitable_business_cases": [
+      "weekly_inventory_planning",
+      "category_performance_tracking",
+      "regional_demand_forecasting",
+      "segment_based_planning",
+      "promotional_effectiveness"
+    ]
+  }
+}

@@ -8,7 +8,7 @@ Eliminates code duplication and ensures consistency
 
 import json
 import logging
-from typing import Dict, List, Any, Union
+from typing import Dict, List, Any, Union, Optional
 import ast
 
 logger = logging.getLogger(__name__)
@@ -157,7 +157,7 @@ def sanitize_dataset_info(dataset_info: Dict[str, Any]) -> Dict[str, Any]:
 def normalize_model_type(db_model_type: str) -> str:
     """
     Normalize database model types to executor-compatible types
-    FIXES: prophet_time_series → prophet, lightgbm_regression → lightgbm
+    UPDATED: Includes CatBoost and Sklearn types
     """
     
     # Mapping from database types to executor types
@@ -171,14 +171,23 @@ def normalize_model_type(db_model_type: str) -> str:
         'lightgbm_classification': 'lightgbm',
         'lightgbm': 'lightgbm',
         
-        # LSTM variants
-        'lstm_sequence': 'lstm',
-        'lstm': 'lstm',
+        # LSTM variants - DISABLED: LSTM support removed
+        # 'lstm_sequence': 'lstm',
+        # 'lstm': 'lstm',
         
         # XGBoost variants
         'xgboost_regression': 'xgboost',
         'xgboost': 'xgboost',
         'unknown.joblib': 'xgboost',  # Fix corrupted XGBoost entry
+        
+        # NEW: CatBoost variants
+        'catboost_regression': 'catboost',
+        'catboost': 'catboost',
+        
+        # NEW: Sklearn variants
+        'hist_gradient_boosting': 'sklearn',
+        'sklearn': 'sklearn',
+        'histgradientboosting': 'sklearn',
         
         # Fallback
         'custom': 'custom',
@@ -191,6 +200,7 @@ def normalize_model_type(db_model_type: str) -> str:
         logger.info(f"🔄 Normalized model type: '{db_model_type}' → '{normalized}'")
     
     return normalized
+
 
 # ============================================================================
 # MODEL COMPATIBILITY UTILITIES
@@ -347,15 +357,20 @@ def generate_compatibility_reasons(
 # TARGET VARIABLE INFERENCE
 # ============================================================================
 
-def infer_target_variable(dataset_info: Dict[str, Any]) -> str:
+def infer_target_variable(dataset_info: Dict[str, Any], model_metadata: Optional[Dict[str, Any]] = None) -> str:
     """
-    Intelligently infer target variable from dataset columns
+    Intelligently infer target variable from dataset columns with business-relevant prioritization
+    
+    Prioritizes business-relevant targets like TotalRevenue, revenue, sales over operational
+    metrics like NumberOfPieces, quantity. Uses explicit target from model training objective
+    when available.
     
     Used by:
     - supply_chain_service.py → _infer_target_variable()
     
     Args:
         dataset_info: Dataset information dictionary
+        model_metadata: Optional model metadata to check for explicit training objective
         
     Returns:
         Inferred target variable name
@@ -365,32 +380,78 @@ def infer_target_variable(dataset_info: Dict[str, Any]) -> str:
     if not columns:
         return 'unknown'
     
-    # Priority order for target detection (lowercase for comparison)
-    target_priorities = [
-        'sales', 'demand', 'quantity', 'value', 
-        'target', 'revenue', 'volume', 'amount'
-    ]
-    
-    # Check exact matches (case-insensitive)
-    columns_lower = [col.lower() for col in columns]
-    for target in target_priorities:
-        if target in columns_lower:
-            # Return original column name with correct case
-            idx = columns_lower.index(target)
+    # ✅ STEP 1: Check explicit target from model training objective (highest priority)
+    if model_metadata:
+        use_case = model_metadata.get('use_case_profile', {})
+        explicit_target = use_case.get('target_variable', '')
+        if explicit_target and explicit_target in columns:
+            return explicit_target
+        # Also check case-insensitive
+        columns_lower = [col.lower() for col in columns]
+        if explicit_target and explicit_target.lower() in columns_lower:
+            idx = columns_lower.index(explicit_target.lower())
             return columns[idx]
     
-    # Check partial matches
-    numeric_indicators = ['amt', 'cnt', 'count', 'total', 'qty', 'num']
-    for indicator in numeric_indicators:
+    # ✅ STEP 2: Business-relevant targets (revenue/sales) - HIGHEST PRIORITY
+    # These are more important for business decision-making than operational metrics
+    business_priority_targets = [
+        'totalrevenue', 'total_revenue', 'total revenue',  # Most specific
+        'revenue', 'total_sales', 'total sales',
+        'sales', 'sales_amount', 'sales_amounts',
+        'demand', 'orders', 'value', 'amount',
+        'target', 'y'  # Generic fallbacks
+    ]
+    
+    columns_lower = [col.lower() for col in columns]
+    for target in business_priority_targets:
+        if target.lower() in columns_lower:
+            # Return original column name with correct case
+            idx = columns_lower.index(target.lower())
+            return columns[idx]
+    
+    # ✅ STEP 3: Operational metrics (quantity/pieces) - LOWER PRIORITY
+    # Only check these if no business-relevant targets found
+    operational_targets = [
+        'numberofpieces', 'number_of_pieces', 'pieces',
+        'quantity', 'qty', 'order_count', 'ordercount',
+        'item_cnt_day', 'item_cnt', 'cnt_day', 'count', 'cnt',
+        'volume'  # Volume is less business-critical than revenue
+    ]
+    
+    for target in operational_targets:
+        if target.lower() in columns_lower:
+            idx = columns_lower.index(target.lower())
+            return columns[idx]
+    
+    # ✅ STEP 4: Check partial matches with business-relevant priority
+    numeric_indicators_business = ['revenue', 'sales', 'total', 'amount', 'value', 'demand']
+    numeric_indicators_operational = ['cnt', 'count', 'qty', 'quantity', 'pieces', 'num']
+    
+    # First check for business-relevant indicators
+    for indicator in numeric_indicators_business:
         for i, column in enumerate(columns):
-            if indicator in column.lower():
+            col_lower = column.lower()
+            # Skip ID and date columns
+            if col_lower.endswith('_id') or col_lower == 'id' or any(kw in col_lower for kw in ['date', 'time', 'timestamp']):
+                continue
+            if indicator in col_lower:
                 return column
     
-    # Avoid date/time columns
+    # Then check for operational indicators (only if no business indicators found)
+    for indicator in numeric_indicators_operational:
+        for i, column in enumerate(columns):
+            col_lower = column.lower()
+            # Skip ID and date columns
+            if col_lower.endswith('_id') or col_lower == 'id' or any(kw in col_lower for kw in ['date', 'time', 'timestamp']):
+                continue
+            if indicator in col_lower:
+                return column
+    
+    # ✅ STEP 5: Avoid date/time columns
     date_keywords = ['date', 'time', 'datetime', 'timestamp', 'year', 'month', 'day']
     non_date_columns = [
         col for col in columns 
-        if not any(kw in col.lower() for kw in date_keywords)
+        if not any(kw in col.lower() for kw in date_keywords) and not col.lower().endswith('_id')
     ]
     
     # Return first non-date column

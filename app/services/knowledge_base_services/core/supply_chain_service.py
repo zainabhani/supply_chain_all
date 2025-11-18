@@ -154,6 +154,30 @@ class SupplyChainForecastingService:
                 return self._create_validation_failed_response(validation_result)
 
             sanitized_dataset = validation_result['sanitized_data']
+            
+            # Merge business_context into dataset_info for model selection
+            # This allows rules to access user-requested frequency, model_preference, etc.
+            if business_context:
+                # Store user-requested frequency if provided
+                if 'frequency' in business_context:
+                    sanitized_dataset['requested_frequency'] = business_context['frequency']
+                    # Also update frequency if not set or if user explicitly requested it
+                    if not sanitized_dataset.get('frequency') or sanitized_dataset.get('frequency', '').lower() in ['unknown', '', 'none']:
+                        sanitized_dataset['frequency'] = business_context['frequency']
+                    logger.info(f"📅 User-requested frequency: {business_context['frequency']}")
+                
+                # Store model preference if provided
+                if 'model_preference' in business_context:
+                    sanitized_dataset['model_preference'] = business_context['model_preference']
+                    logger.info(f"🎯 User-requested model preference: {business_context['model_preference']}")
+                
+                # Store horizon_periods if provided
+                if 'horizon_periods' in business_context:
+                    sanitized_dataset['horizon_periods'] = business_context['horizon_periods']
+                    logger.info(f"📊 User-requested horizon_periods: {business_context['horizon_periods']}")
+                
+                # Store entire business_context for reference
+                sanitized_dataset['business_context'] = business_context
 
             # Step 2: Analyze
             analysis_result = self.analyze_dataset_with_knowledge_base(sanitized_dataset)
@@ -165,11 +189,15 @@ class SupplyChainForecastingService:
             if not selected_model:
                 return self._create_model_selection_failed_response(analysis_result)
 
+            # 🆕 ADD DEBUG LOGGING
+            logger.info(f"🎯 FINAL MODEL SELECTION: {selected_model['model_name']}")
+            logger.info(f"   Confidence: {selected_model.get('confidence', 0):.1%}")
+            logger.info(f"   Reason: {selected_model.get('reason', 'Unknown')}")
+
             # 🆕 TEMPORARY BYPASS: Force continue to inference regardless of confidence
             confidence = selected_model.get('confidence', 0)
             if confidence < self.min_confidence_threshold:
                 logger.warning(f"⚠️ Low confidence ({confidence:.1%}) but FORCING CONTINUATION TO INFERENCE")
-                # return self._create_low_confidence_response(selected_model, analysis_result)  # ❌ COMMENT THIS OUT
             
             logger.info(f"🚀 PROCEEDING TO INFERENCE with model: {selected_model['model_name']}")
 
@@ -242,6 +270,8 @@ class SupplyChainForecastingService:
             import traceback
             logger.error(traceback.format_exc())
             return self._create_error_response(str(e))
+    
+    
     # ============================================================================
     # VALIDATION - SINGLE VERSION
     # ============================================================================
@@ -265,12 +295,28 @@ class SupplyChainForecastingService:
         elif row_count < 12:
             warnings.append("Limited data points")
         
-        # Sanitize
+        # Sanitize - CRITICAL: Preserve the DataFrame!
         sanitized_info = dataset_info.copy()
         sanitized_info['name'] = str(sanitized_info.get('name', '')).strip()[:100]
         sanitized_info['columns'] = [str(col).strip() for col in sanitized_info.get('columns', [])]
         sanitized_info['missing_percentage'] = max(0.0, min(1.0, float(sanitized_info.get('missing_percentage', 0.0))))
         sanitized_info['row_count'] = max(1, int(sanitized_info.get('row_count', 0)))
+        
+        # ✅ CRITICAL: Preserve the actual DataFrame from uploaded dataset
+        if 'data' in dataset_info:
+            sanitized_info['data'] = dataset_info['data']  # Preserve DataFrame
+            logger.info(f"✅ Preserved DataFrame in sanitized dataset: {type(sanitized_info['data']).__name__}, shape: {sanitized_info['data'].shape}")
+        elif 'dataset_df' in dataset_info:
+            sanitized_info['data'] = dataset_info['dataset_df']  # Alternative key - preserve DataFrame
+            logger.info(f"✅ Preserved DataFrame from dataset_df: {type(sanitized_info['data']).__name__}, shape: {sanitized_info['data'].shape}")
+        else:
+            logger.warning("⚠️ No DataFrame found in dataset_info! Forecast will fail without actual data.")
+        
+        # Preserve other important metadata
+        if 'frequency' in dataset_info:
+            sanitized_info['frequency'] = dataset_info['frequency']
+        if 'target_column' in dataset_info:
+            sanitized_info['target_column'] = dataset_info['target_column']
         
         return {
             'valid': len(validation_errors) == 0,
@@ -366,8 +412,31 @@ class SupplyChainForecastingService:
     # HELPER METHODS - SINGLE VERSIONS
     # ============================================================================
 
+    def _convert_numpy_types(self, obj):
+        """Recursively convert numpy types to Python native types for JSON serialization"""
+        import numpy as np
+        
+        if isinstance(obj, (np.integer, np.int_, np.intc, np.intp, np.int8,
+                           np.int16, np.int32, np.int64, np.uint8, np.uint16,
+                           np.uint32, np.uint64)):
+            return int(obj)
+        elif isinstance(obj, (np.floating, np.float_, np.float16, np.float32, np.float64)):
+            return float(obj)
+        elif isinstance(obj, np.bool_):
+            return bool(obj)
+        elif isinstance(obj, np.ndarray):
+            return obj.tolist()
+        elif isinstance(obj, dict):
+            return {key: self._convert_numpy_types(value) for key, value in obj.items()}
+        elif isinstance(obj, (list, tuple)):
+            return [self._convert_numpy_types(item) for item in obj]
+        elif isinstance(obj, pd.Timestamp):
+            return obj.isoformat()
+        else:
+            return obj
+    
     def _forecast_result_to_dict(self, forecast_result) -> Dict[str, Any]:
-        """Convert ForecastResult to dict"""
+        """Convert ForecastResult to dict with numpy type conversion"""
         # ✅ FIX: predictions is already a List[float], not a numpy array
         # Handle both list and numpy array/pandas series cases
         if isinstance(forecast_result.predictions, list):
@@ -378,13 +447,19 @@ class SupplyChainForecastingService:
             # Fallback: convert to list
             predictions_list = list(forecast_result.predictions)
         
+        # ✅ FIX: Convert all numpy types to Python native types
+        predictions_list = self._convert_numpy_types(predictions_list)
+        
         # ✅ FIX: confidence_intervals is Optional[List[Tuple[float, float]]]
         # Extract lower and upper bounds from tuples if available
         confidence_lower = None
         confidence_upper = None
         if forecast_result.confidence_intervals:
-            confidence_lower = [interval[0] for interval in forecast_result.confidence_intervals]
-            confidence_upper = [interval[1] for interval in forecast_result.confidence_intervals]
+            confidence_lower = [self._convert_numpy_types(interval[0]) for interval in forecast_result.confidence_intervals]
+            confidence_upper = [self._convert_numpy_types(interval[1]) for interval in forecast_result.confidence_intervals]
+        
+        # Convert metadata to ensure all numpy types are converted
+        metadata = self._convert_numpy_types(forecast_result.metadata) if forecast_result.metadata else {}
         
         return {
             'values': predictions_list,
@@ -393,10 +468,10 @@ class SupplyChainForecastingService:
                 'upper': confidence_upper
             } if confidence_lower and confidence_upper else None,
             'horizon': len(predictions_list),
-            'model_used': forecast_result.model_name or forecast_result.metadata.get('model_name', 'unknown'),
-            'model_type': forecast_result.metadata.get('model_type', 'unknown'),
-            'timestamp': forecast_result.metadata.get('timestamp', pd.Timestamp.now().isoformat()),
-            'metadata': forecast_result.metadata
+            'model_used': forecast_result.model_name or metadata.get('model_name', 'unknown'),
+            'model_type': metadata.get('model_type', 'unknown'),
+            'timestamp': metadata.get('timestamp', pd.Timestamp.now().isoformat()),
+            'metadata': metadata
         }
     # use shared_utils.py
     # def _generate_cache_key(self, dataset_info: Dict[str, Any]) -> str:
@@ -410,20 +485,99 @@ class SupplyChainForecastingService:
 
     def _select_best_model(self, analysis_result: Dict[str, Any], 
                           dataset_info: Dict[str, Any]) -> Optional[Dict[str, Any]]:
-        """Select best model from analysis"""
+        """Select best model from analysis - WITH COMPATIBILITY CHECK"""
         try:
             selection = analysis_result['rule_analysis']['model_selection']
-            if selection.get('selected_model'):
-                return {
-                    'model_name': selection['selected_model'],
-                    'confidence': selection.get('confidence', 0.0),
-                    'reason': selection.get('reason', 'Rule engine selection')
-                }
-            return None
+            if not selection.get('selected_model'):
+                return None
+            
+            selected_model_name = selection['selected_model']
+            dataset_columns = dataset_info.get('columns', [])
+            
+            # 🆕 CRITICAL: Check if selected model is compatible with dataset
+            if not self._validate_model_compatibility(selected_model_name, dataset_columns):
+                logger.warning(f"❌ Rule engine selected incompatible model: {selected_model_name}")
+                
+                # 🆕 Find a compatible model from the candidates
+                compatible_model = self._find_compatible_model(analysis_result, dataset_columns)
+                if compatible_model:
+                    logger.info(f"🔄 Using compatible model instead: {compatible_model['model_name']}")
+                    return compatible_model
+                else:
+                    logger.error("❌ No compatible models found in candidates")
+                    return None
+            
+            # If compatible, return the selected model
+            return {
+                'model_name': selected_model_name,
+                'confidence': selection.get('confidence', 0.0),
+                'reason': selection.get('reason', 'Rule engine selection')
+            }
+            
         except Exception as e:
             logger.error(f"Model selection error: {e}")
             return None
 
+    def _validate_model_compatibility(self, model_name: str, dataset_columns: List[str]) -> bool:
+        """Validate if model can work with dataset columns"""
+        # Model requirements mapping --->check the models metadata for this
+        requirements = {
+            'Daily_Shop_Sales_Forecaster': ['shop_id', 'store', 'store_nbr'],
+            'Monthly_Shop_Sales_Forecaster': ['shop_id', 'store', 'store_nbr'],
+            'Monthly_Shop_Sales_Forecaster_CatBoost': ['shop_id', 'store', 'store_nbr'],
+            # These models are compatible with your dataset (no shop_id required)
+            'Superstore_Weekly_Sales_Forecaster': [],  # No specific requirements
+            'XGBoost Multi-Location NumberOfPieces Forecaster': ['Location'],  # You have Location column
+            'Supply_Chain_Prophet_Forecaster': [],  # Generic prophet model
+        }
+        
+        required_columns = requirements.get(model_name, [])
+        
+        if not required_columns:
+            return True  # Model has no specific requirements
+        
+        # Check if any required column exists in dataset
+        has_required = any(col in dataset_columns for col in required_columns)
+        
+        if not has_required:
+            logger.warning(f"❌ Model {model_name} requires one of: {required_columns}")
+            logger.warning(f"   Available columns: {dataset_columns}")
+            return False
+        
+        return True
+
+    def _find_compatible_model(self, analysis_result: Dict, dataset_columns: List[str]) -> Optional[Dict]:
+        """Find first compatible model from analysis candidates"""
+        try:
+            # Get candidate models from analysis
+            candidate_models = analysis_result.get('rule_analysis', {}).get('selection_analysis', {}).get('analysis', {}).get('compatible_models', [])
+            
+            if not candidate_models:
+                logger.warning("⚠️ No candidate models available for fallback")
+                return None
+            
+            # Find first compatible model
+            for model in candidate_models:
+                model_name = model.get('model_name')
+                if self._validate_model_compatibility(model_name, dataset_columns):
+                    logger.info(f"✅ Found compatible fallback model: {model_name}")
+                    return {
+                        'model_name': model_name,
+                        'confidence': model.get('confidence', 0.5),
+                        'reason': f'Fallback - compatible with dataset (original: {analysis_result["rule_analysis"]["model_selection"].get("selected_model")})'
+                    }
+            
+            # If no compatible models found in candidates, use hardcoded fallback
+            logger.warning("⚠️ No compatible models in candidates, using hardcoded fallback")
+            return {
+                'model_name': 'Superstore_Weekly_Sales_Forecaster',
+                'confidence': 0.5,
+                'reason': 'Hardcoded fallback - most generic model for any dataset'
+            }
+            
+        except Exception as e:
+            logger.error(f"Error finding compatible model: {e}")
+            return None
 
     def _create_recommendations_with_primary(self, primary_model: Dict[str, Any], 
                                             all_models: List[Dict[str, Any]],
@@ -455,37 +609,78 @@ class SupplyChainForecastingService:
 
     def _create_fallback_recommendations(self, active_models: List[Dict[str, Any]],
                                         dataset_info: Dict[str, Any]) -> List[Dict[str, Any]]:
-        """Create fallback recommendations"""
+        """Create fallback recommendations with enhanced selection if available"""
         if not active_models:
             return []
         
-        best_model = self._find_most_compatible_model(active_models, dataset_info)
-        recommendations = []
-        
-        if best_model:
-            recommendations.append({
-                'model_name': best_model['model_name'],
-                'model_type': best_model.get('model_type', 'unknown'),
-                'score': 70,
-                'confidence': 0.7,
-                'reasons': ['Most compatible'],
-                'status': 'compatible',
-                'source': 'fallback'
-            })
-        
-        for model in active_models:
-            if not best_model or model['model_name'] != best_model['model_name']:
+        # Try to use enhanced model selection
+        try:
+            from app.services.knowledge_base_services.core.model_selection_enhancer import ModelSelectionEnhancer
+            enhancer = ModelSelectionEnhancer()
+            
+            # Get data DataFrame if available
+            data = dataset_info.get('data', None)
+            if data is None and 'dataset_df' in dataset_info:
+                data = dataset_info.get('dataset_df')
+            
+            # Get user preferences if provided
+            user_preferences = dataset_info.get('user_preferences', {})
+            
+            # Get enhanced recommendations
+            enhanced_result = enhancer.get_enhanced_recommendations(
+                available_models=active_models,
+                dataset_info=dataset_info,
+                data=data,
+                user_preferences=user_preferences
+            )
+            
+            # Convert to expected format
+            recommendations = []
+            for scored_model in enhanced_result['scored_models']:
                 recommendations.append({
-                    'model_name': model['model_name'],
-                    'model_type': model.get('model_type', 'unknown'),
-                    'score': 30,
-                    'confidence': 0.3,
-                    'reasons': ['Available'],
-                    'status': 'alternative',
+                    'model_name': scored_model['model_name'],
+                    'model_type': scored_model['model_type'],
+                    'score': scored_model['total_score'],
+                    'confidence': scored_model['confidence'],
+                    'reasons': scored_model['reasons'],
+                    'status': scored_model['status'],
+                    'source': 'enhanced_fallback',
+                    'time_series_characteristics': enhanced_result.get('time_series_characteristics', {})
+                })
+            
+            logger.info(f"✅ Created {len(recommendations)} enhanced fallback recommendations")
+            return recommendations
+            
+        except (ImportError, Exception) as e:
+            logger.warning(f"⚠️ Enhanced selection not available, using basic fallback: {e}")
+            # Fallback to basic logic
+            best_model = self._find_most_compatible_model(active_models, dataset_info)
+            recommendations = []
+            
+            if best_model:
+                recommendations.append({
+                    'model_name': best_model['model_name'],
+                    'model_type': best_model.get('model_type', 'unknown'),
+                    'score': 70,
+                    'confidence': 0.7,
+                    'reasons': ['Most compatible'],
+                    'status': 'compatible',
                     'source': 'fallback'
                 })
-        
-        return recommendations
+            
+            for model in active_models:
+                if not best_model or model['model_name'] != best_model['model_name']:
+                    recommendations.append({
+                        'model_name': model['model_name'],
+                        'model_type': model.get('model_type', 'unknown'),
+                        'score': 30,
+                        'confidence': 0.3,
+                        'reasons': ['Available'],
+                        'status': 'alternative',
+                        'source': 'fallback'
+                    })
+            
+            return recommendations
 
     def _create_minimal_schema_fallback(self, dataset_info: Dict[str, Any]) -> Dict[str, Any]:
         """Create minimal schema when no schema is found"""
@@ -714,11 +909,20 @@ class SupplyChainForecastingService:
                          kb_recommendations: List) -> Dict[str, Any]:
         """Combine analyses"""
         rule_summary = rule_analysis.get('summary', {})
+        
+        # Allow proceeding if validation passed OR if we have warnings (not errors) and a model is selected
+        has_errors = len(kb_validation.get('errors', [])) > 0
+        has_warnings_only = len(kb_validation.get('warnings', [])) > 0 and not has_errors
+        has_model = rule_analysis['model_selection'].get('selected_model') or kb_recommendations
+        
         can_proceed = (
-            rule_summary.get('can_proceed', False) and 
-            kb_validation.get('valid', True) and
-            (rule_analysis['model_selection'].get('selected_model') or kb_recommendations)
+            (rule_summary.get('can_proceed', False) or has_warnings_only) and 
+            (kb_validation.get('valid', True) or has_warnings_only) and
+            has_model
         )
+        
+        if has_warnings_only:
+            logger.info(f"⚠️ Combined analysis: Validation has warnings but proceeding with model selection")
         
         rule_conf = rule_analysis['model_selection'].get('confidence', 0.0)
         kb_conf = max([r.get('confidence', 0.0) for r in kb_recommendations] or [0.0])
@@ -850,6 +1054,193 @@ class SupplyChainForecastingService:
                 'primary_issue': 'No models available'
             }
         }
+
+    # ============================================================================
+    # BUSINESS CONTEXT AGGREGATION
+    # ============================================================================
+
+    def _prepare_business_forecast_data(
+        self, 
+        forecast_result: Any, 
+        model_info: Dict[str, Any], 
+        dataset_metadata: Dict[str, Any], 
+        user_query: Optional[str] = None
+    ) -> Dict[str, Any]:
+        """
+        Package all data for business interpretation
+        
+        Args:
+            forecast_result: ForecastResult object or dict
+            model_info: Model metadata from knowledge base
+            dataset_metadata: Dataset information
+            user_query: Original user query for intent extraction
+            
+        Returns:
+            Structured business forecast data
+        """
+        # Extract forecast data
+        if hasattr(forecast_result, 'predictions'):
+            predictions = forecast_result.predictions
+            confidence_intervals = forecast_result.confidence_intervals
+            metadata = forecast_result.metadata
+        else:
+            predictions = forecast_result.get('values', [])
+            ci_data = forecast_result.get('confidence_intervals', {})
+            if isinstance(ci_data, dict):
+                confidence_intervals = [
+                    (ci_data.get('lower', [])[i], ci_data.get('upper', [])[i])
+                    for i in range(len(predictions))
+                ] if ci_data.get('lower') and ci_data.get('upper') else None
+            else:
+                confidence_intervals = ci_data
+            metadata = forecast_result.get('metadata', {})
+        
+        # Extract model metadata
+        model_type = model_info.get('model_type', 'unknown')
+        performance_metrics = model_info.get('performance_metrics', {})
+        best_for = model_info.get('best_for', [])
+        training_samples = model_info.get('training_samples', model_info.get('training_data_size', 0))
+        
+        # Extract dataset summary
+        dataset_df = dataset_metadata.get('data')
+        row_count = len(dataset_df) if dataset_df is not None else dataset_metadata.get('row_count', 0)
+        columns = list(dataset_df.columns) if dataset_df is not None else dataset_metadata.get('columns', [])
+        
+        # Detect date range
+        date_range = None
+        date_cols = [col for col in columns if 'date' in col.lower() or 'time' in col.lower()]
+        if date_cols and dataset_df is not None:
+            try:
+                date_col = date_cols[0]
+                date_series = pd.to_datetime(dataset_df[date_col], errors='coerce')
+                date_range = {
+                    'start': date_series.min().isoformat() if not date_series.isna().all() else None,
+                    'end': date_series.max().isoformat() if not date_series.isna().all() else None
+                }
+            except Exception:
+                date_range = None
+        
+        # Identify target variable
+        target_variable = dataset_metadata.get('target_column')
+        if not target_variable:
+            target_candidates = [col for col in columns if any(kw in col.lower() 
+                            for kw in ['sales', 'revenue', 'demand', 'quantity', 'value', 'target', 'y'])]
+            target_variable = target_candidates[0] if target_candidates else columns[0] if columns else 'unknown'
+        
+        return {
+            "forecast_results": {
+                "predictions": predictions if isinstance(predictions, list) else list(predictions),
+                "confidence_intervals": confidence_intervals,
+                "horizon": len(predictions) if predictions else metadata.get('forecast_horizon', 0),
+                "frequency": metadata.get('model_frequency', dataset_metadata.get('frequency', 'daily'))
+            },
+            "model_metadata": {
+                "model_type": model_type,
+                "performance_metrics": performance_metrics,
+                "best_for": best_for if isinstance(best_for, list) else [best_for] if best_for else [],
+                "training_data_size": training_samples
+            },
+            "dataset_summary": {
+                "row_count": row_count,
+                "date_range": date_range,
+                "key_columns": columns,
+                "target_variable": target_variable
+            },
+            "business_context": {
+                "user_intent": self._extract_business_intent(user_query or ""),
+                "industry_hints": self._detect_industry(dataset_metadata),
+                "kpi_type": self._identify_kpi(user_query or "", target_variable)
+            }
+        }
+    
+    def _extract_business_intent(self, user_query: str) -> str:
+        """Extract business intent from user query"""
+        if not user_query:
+            return "general_forecast"
+        
+        query_lower = user_query.lower()
+        
+        # Inventory management
+        if any(kw in query_lower for kw in ['inventory', 'stock', 'warehouse', 'supply']):
+            return "inventory_planning"
+        
+        # Sales/Revenue forecasting
+        if any(kw in query_lower for kw in ['sales', 'revenue', 'revenue', 'income']):
+            return "sales_forecast"
+        
+        # Demand planning
+        if any(kw in query_lower for kw in ['demand', 'orders', 'quantity']):
+            return "demand_planning"
+        
+        # Budget planning
+        if any(kw in query_lower for kw in ['budget', 'cost', 'expense', 'spending']):
+            return "budget_planning"
+        
+        # Production planning
+        if any(kw in query_lower for kw in ['production', 'capacity', 'manufacturing']):
+            return "production_planning"
+        
+        return "general_forecast"
+    
+    def _detect_industry(self, dataset_metadata: Dict[str, Any]) -> str:
+        """Detect industry from dataset metadata"""
+        columns = dataset_metadata.get('columns', [])
+        dataset_name = dataset_metadata.get('name', '').lower()
+        
+        # Check column names and dataset name for industry hints
+        all_text = ' '.join([str(c).lower() for c in columns] + [dataset_name])
+        
+        # Retail
+        if any(kw in all_text for kw in ['retail', 'store', 'shop', 'customer', 'point of sale']):
+            return "retail"
+        
+        # Manufacturing
+        if any(kw in all_text for kw in ['manufacturing', 'factory', 'production', 'assembly']):
+            return "manufacturing"
+        
+        # Supply Chain/Logistics
+        if any(kw in all_text for kw in ['logistics', 'shipping', 'delivery', 'transport', 'warehouse']):
+            return "logistics"
+        
+        # E-commerce
+        if any(kw in all_text for kw in ['ecommerce', 'e-commerce', 'online', 'digital']):
+            return "ecommerce"
+        
+        # Healthcare
+        if any(kw in all_text for kw in ['health', 'medical', 'patient', 'hospital']):
+            return "healthcare"
+        
+        return "general"
+    
+    def _identify_kpi(self, user_query: str, target_variable: str) -> str:
+        """Identify the KPI type from query and target variable"""
+        query_lower = (user_query + ' ' + target_variable).lower()
+        
+        # Revenue/Sales
+        if any(kw in query_lower for kw in ['revenue', 'sales', 'income', 'earnings']):
+            return "revenue"
+        
+        # Volume/Quantity
+        if any(kw in query_lower for kw in ['quantity', 'volume', 'units', 'count', 'pieces']):
+            return "volume"
+        
+        # Demand
+        if any(kw in query_lower for kw in ['demand', 'orders', 'requests']):
+            return "demand"
+        
+        # Cost
+        if any(kw in query_lower for kw in ['cost', 'expense', 'spending', 'budget']):
+            return "cost"
+        
+        # Default based on target variable name
+        if 'revenue' in target_variable.lower():
+            return "revenue"
+        elif 'quantity' in target_variable.lower() or 'count' in target_variable.lower():
+            return "volume"
+        elif 'demand' in target_variable.lower():
+            return "demand"
+        
+        return "general"
 
     # ============================================================================
     # UTILITY METHODS

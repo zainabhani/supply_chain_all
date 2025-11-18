@@ -171,6 +171,10 @@ class ProphetExecutor(BaseModelExecutor):
     def predict(self, preprocessed_data: pd.DataFrame, horizon: int):
         """Make real predictions with Prophet model - NO MOCKING"""
         logger.info("📊 Prophet model predicting with real data")
+        logger.info(f"   📥 Input data shape: {preprocessed_data.shape}")
+        logger.info(f"   📥 Input columns: {list(preprocessed_data.columns)}")
+        logger.info(f"   📥 Date range: {preprocessed_data['ds'].min()} to {preprocessed_data['ds'].max()}")
+        logger.info(f"   📥 Data type: {type(preprocessed_data)}")
         
         # Validate we have required data
         if 'ds' not in preprocessed_data.columns:
@@ -185,7 +189,14 @@ class ProphetExecutor(BaseModelExecutor):
         
         try:
             # Create future dataframe using Prophet's built-in method
+            # This extends from the model's training data end date (correct for pre-trained models)
+            logger.info("🔧 Creating future dataframe using Prophet's make_future_dataframe()...")
             future = self.model.make_future_dataframe(periods=horizon)
+            
+            logger.info(f"   ✅ Future dataframe created: {len(future)} rows")
+            logger.info(f"   📅 Future date range: {future['ds'].min()} to {future['ds'].max()}")
+            logger.info(f"   📅 New data date range: {preprocessed_data['ds'].min()} to {preprocessed_data['ds'].max()}")
+            logger.info(f"   ⚠️ Note: Future extends from model's training period (pre-trained model)")
             
             # Add real date-based regressors
             future = self._add_real_date_regressors(future)
@@ -204,15 +215,26 @@ class ProphetExecutor(BaseModelExecutor):
                              f"Using only the most recent {max_history_rows} rows for Prophet prediction.")
                 # Use only the most recent data
                 preprocessed_data = preprocessed_data.tail(max_history_rows).copy()
-                # Re-fit the model with the reduced dataset (or use the existing model)
-                # Note: We can't re-fit here, but we can limit the future dataframe
                 logger.info(f"   Reduced to {len(preprocessed_data)} rows for prediction")
+            
+            # ⚠️ IMPORTANT: Prophet models are pre-trained and use their training data
+            # We cannot re-fit here, but we need to ensure the future dataframe includes
+            # the new historical data for proper prediction context
             
             # Make real prediction
             # Note: Prophet's uncertainty calculation can be memory-intensive for large datasets
             # The aggregation above should help, but if memory issues persist, we'll catch and handle them
+            logger.info(f"🎯 Calling Prophet model.predict() with future dataframe shape: {future.shape}")
+            logger.info(f"   Future columns: {list(future.columns)}")
+            logger.info(f"   Model type: {type(self.model)}")
+            logger.info(f"   Model fitted: {hasattr(self.model, 'history') and self.model.history is not None}")
+            
             try:
                 forecast = self.model.predict(future)
+                logger.info(f"✅ Prophet model.predict() completed successfully")
+                logger.info(f"   Forecast shape: {forecast.shape}")
+                logger.info(f"   Forecast columns: {list(forecast.columns)}")
+                logger.info(f"   Forecast date range: {forecast['ds'].min()} to {forecast['ds'].max()}")
             except (MemoryError, Exception) as mem_err:
                 # Catch both MemoryError and numpy ArrayMemoryError
                 # Check if it's a memory-related error
@@ -232,11 +254,24 @@ class ProphetExecutor(BaseModelExecutor):
                     # Re-raise if it's not a memory error
                     raise
             
-            # ✅ FIX: Return the full forecast DataFrame (tail with horizon) for postprocess
+            # ✅ FIX: Return only the future periods (last horizon rows) for postprocess
             # postprocess expects a DataFrame with columns: 'yhat', 'yhat_lower', 'yhat_upper', 'ds'
-            forecast_tail = forecast.tail(horizon).copy()
+            # Prophet's forecast includes historical + future, we only want future
+            logger.info(f"📊 Full forecast shape: {forecast.shape} (includes historical + {horizon} future)")
+            logger.info(f"📊 Extracting last {horizon} rows for future predictions...")
             
-            logger.info(f"✅ Real Prophet forecast complete: {len(forecast_tail)} predictions")
+            # Ensure we have enough rows
+            if len(forecast) < horizon:
+                logger.warning(f"⚠️ Forecast has only {len(forecast)} rows, but horizon is {horizon}. Using all available rows.")
+                forecast_tail = forecast.copy()
+            else:
+                forecast_tail = forecast.tail(horizon).copy()
+            
+            logger.info(f"✅ Extracted forecast tail: {len(forecast_tail)} rows")
+            logger.info(f"   📅 Forecast tail date range: {forecast_tail['ds'].min()} to {forecast_tail['ds'].max()}")
+            logger.info(f"   📊 Forecast tail columns: {list(forecast_tail.columns)}")
+            logger.info(f"   📈 Forecast tail yhat range: {forecast_tail['yhat'].min():.2f} to {forecast_tail['yhat'].max():.2f}")
+            
             return forecast_tail
             
         except Exception as e:
@@ -316,10 +351,16 @@ class ProphetExecutor(BaseModelExecutor):
     def postprocess(self, raw_predictions: pd.DataFrame) -> ForecastResult:
         """Transform Prophet forecast to standardized format with enhanced metadata"""
         logger.info("🔄 Postprocessing Prophet forecast")
+        logger.info(f"   📥 Input DataFrame shape: {raw_predictions.shape}")
+        logger.info(f"   📥 Input DataFrame columns: {list(raw_predictions.columns)}")
+        logger.info(f"   📥 Expected horizon: {len(raw_predictions)} predictions")
         
         # Extract predictions and confidence intervals
         predictions_array = raw_predictions['yhat'].values  # Keep as numpy array for stats
         predictions = predictions_array.tolist()  # Convert to list for ForecastResult
+        
+        logger.info(f"   📊 Extracted {len(predictions)} predictions from 'yhat' column")
+        logger.info(f"   📈 Prediction range: {min(predictions):.2f} to {max(predictions):.2f}")
         confidence_lower = raw_predictions['yhat_lower'].values
         confidence_upper = raw_predictions['yhat_upper'].values
         

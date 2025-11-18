@@ -506,20 +506,54 @@ class SQLiteService:
     # ============================================================================
 
     def _infer_target_variable(self, dataset_info: Dict[str, Any]) -> str:
-        """Intelligently infer the target variable from dataset columns"""
+        """
+        Intelligently infer the target variable from dataset columns
+        with business-relevant prioritization (revenue/sales over quantity/pieces)
+        """
         columns = dataset_info.get('columns', [])
         
-        target_priority = ['sales', 'demand', 'quantity', 'value', 'target', 'y']
+        # ✅ Prioritize business-relevant targets (revenue/sales) over operational metrics
+        # Business-relevant targets - highest priority
+        business_priority = ['totalrevenue', 'total_revenue', 'revenue', 'sales', 'total_sales',
+                           'demand', 'value', 'amount', 'target', 'y']
         
-        for target in target_priority:
-            if target in columns:
-                return target
+        # Check exact matches first
+        columns_lower = [col.lower() for col in columns]
+        for target in business_priority:
+            if target.lower() in columns_lower:
+                idx = columns_lower.index(target.lower())
+                return columns[idx]
+        
+        # Operational targets - lower priority
+        operational_priority = ['numberofpieces', 'pieces', 'quantity', 'qty', 'count', 'cnt']
+        for target in operational_priority:
+            if target.lower() in columns_lower:
+                idx = columns_lower.index(target.lower())
+                return columns[idx]
         
         # If no standard target found, look for numeric columns that could be targets
-        numeric_indicators = ['amount', 'count', 'volume', 'price', 'revenue']
-        for indicator in numeric_indicators:
+        # Prioritize business-relevant indicators
+        business_indicators = ['revenue', 'sales', 'amount', 'total', 'value', 'demand']
+        operational_indicators = ['count', 'cnt', 'volume', 'price', 'qty', 'quantity']
+        
+        # First check business-relevant indicators
+        for indicator in business_indicators:
             for column in columns:
-                if indicator in column.lower():
+                col_lower = column.lower()
+                # Skip ID and date columns
+                if col_lower.endswith('_id') or col_lower == 'id' or any(kw in col_lower for kw in ['date', 'time']):
+                    continue
+                if indicator in col_lower:
+                    return column
+        
+        # Then check operational indicators
+        for indicator in operational_indicators:
+            for column in columns:
+                col_lower = column.lower()
+                # Skip ID and date columns
+                if col_lower.endswith('_id') or col_lower == 'id' or any(kw in col_lower for kw in ['date', 'time']):
+                    continue
+                if indicator in col_lower:
                     return column
         
         return columns[0] if columns else 'unknown'

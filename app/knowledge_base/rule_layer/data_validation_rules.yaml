@@ -32,17 +32,25 @@ rules:
     priority: 9
     message: "Too many missing values (>30%). Please clean data before forecasting."
 
-  # IMPROVED TARGET COLUMN DETECTION
+  # IMPROVED TARGET COLUMN DETECTION (case-insensitive) - Changed to WARN to allow forecasting to proceed
   - name: "missing_target_column_comprehensive"
-    description: "Check if any known target column is present"
+    description: "Check if any known target column is present (case-insensitive, including partial matches)"
     condition: >
-      not any(target in dataset.get('columns', []) 
-              for target in ['sales', 'demand', 'value', 'target', 'quantity', 
-                            'revenue', 'TotalRevenue', 'volume', 
-                            'NumberOfPieces', 'pieces', 'orders', 'y'])
-    action: "REJECT"
-    priority: 8
-    message: "No target column found. Expected one of: sales, demand, value, target, quantity, revenue, TotalRevenue, volume, NumberOfPieces, pieces, orders, y"
+      not any(
+        target.lower() in str(col).lower() or str(col).lower() in target.lower()
+        for col in dataset.get('columns', [])
+        for target in ['sales', 'demand', 'value', 'target', 'quantity', 
+                      'revenue', 'totalrevenue', 'volume', 
+                      'numberofpieces', 'pieces', 'orders', 'y', 'qty', 'amt', 'amount', 'total',
+                      'count', 'cnt', 'num', 'sum', 'agg']
+      ) and not any(
+        indicator in str(col).lower()
+        for col in dataset.get('columns', [])
+        for indicator in ['amt', 'cnt', 'count', 'total', 'qty', 'num', 'sum', 'value', 'amount']
+      )
+    action: "WARN"
+    priority: 6
+    message: "No standard target column detected. The system will attempt to auto-detect the target column from numeric columns. Expected patterns: sales, demand, value, target, quantity, revenue, TotalRevenue, volume, NumberOfPieces, pieces, orders, y, qty, amt, amount, total, count, cnt, num (case-insensitive or partial match)"
   # Warnings
   - name: "data_quality_moderate_missing"
     description: "Warn about moderate missing values"

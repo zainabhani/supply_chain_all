@@ -83,8 +83,10 @@ class ModelInferenceService:
                 extensions = {
                     ModelType.LIGHTGBM: ['.txt', '.lgb', '.model'],
                     ModelType.PROPHET: ['.pkl', '.pickle', '.json'],
-                    ModelType.LSTM: ['.h5', '.keras', '.pt'],
-                    ModelType.XGBOOST: ['.json', '.model', '.ubj']
+                    # ModelType.LSTM: ['.h5', '.keras', '.pt'],  # DISABLED: LSTM support removed
+                    ModelType.XGBOOST: ['.joblib', '.pkl', '.pickle', '.json', '.model', '.ubj'],
+                    ModelType.CATBOOST: ['.cbm', '.pkl'],                          # NEW
+                    ModelType.SKLEARN: ['.pkl', '.joblib', '.pickle'],
                 }
                 
                 possible_extensions = extensions.get(metadata.model_type, ['.pkl'])
@@ -178,6 +180,16 @@ class ModelInferenceService:
                      horizon: int = None) -> Optional[ForecastResult]:
         """Generate forecast using a loaded model with intelligent horizon handling"""
         logger.info(f"📊 Generating forecast: {model_name}")
+        logger.info(f"   📥 Input data shape: {data.shape if data is not None else 'None'}")
+        logger.info(f"   📥 Input data type: {type(data)}")
+        
+        # 🔍 DEBUG: Track feature count at entry point
+        if data is not None and hasattr(data, 'columns'):
+            feature_count = len(data.columns)
+            logger.info(f"🔍 [FEATURE TRACKING] Entry point - Feature count: {feature_count}")
+            logger.info(f"   📥 Input columns ({feature_count}): {list(data.columns)}")
+        else:
+            logger.warning("   📥 Input columns: N/A")
         
         try:
             # Get executor for this model
@@ -188,11 +200,16 @@ class ModelInferenceService:
                 logger.error(f"   Loaded models: {self.list_loaded_models()}")
                 return None
             
+            logger.info(f"   ✅ Executor found: {type(executor).__name__}")
+            logger.info(f"   ✅ Executor model loaded: {executor._is_loaded}")
+            
             # Determine optimal horizon if not provided
             if horizon is None:
+                logger.warning("⚠️ Horizon is None, determining optimal horizon from model and data")
                 horizon = self._determine_optimal_forecast_horizon(model_name, data)
-            
-            logger.info(f"📅 Using forecast horizon: {horizon} periods")
+                logger.info(f"📊 Determined optimal horizon: {horizon} periods")
+            else:
+                logger.info(f"📅 Using provided forecast horizon: {horizon} periods")
             
             # Validate horizon against model capabilities
             max_horizon = executor.get_capabilities().get('max_horizon', 365)
@@ -200,8 +217,18 @@ class ModelInferenceService:
                 logger.warning(f"⚠️ Horizon {horizon} exceeds model max {max_horizon}, capping")
                 horizon = max_horizon
             
+            # 🔍 DEBUG: Track feature count before executor.execute()
+            if data is not None and hasattr(data, 'columns'):
+                feature_count = len(data.columns)
+                logger.info(f"🔍 [FEATURE TRACKING] Before executor.execute() - Feature count: {feature_count}")
+                logger.debug(f"   Columns: {list(data.columns)}")
+            
             # Execute the forecast
+            logger.info(f"🚀 Calling executor.execute() with data shape: {data.shape}, horizon: {horizon}")
             result = executor.execute(data, horizon)
+            logger.info(f"✅ executor.execute() completed")
+            logger.info(f"   Result type: {type(result)}")
+            logger.info(f"   Result predictions count: {len(result.predictions) if result and hasattr(result, 'predictions') else 'N/A'}")
             
             # Add horizon metadata to result
             result.metadata['forecast_horizon'] = horizon
@@ -215,6 +242,7 @@ class ModelInferenceService:
             import traceback
             logger.error(traceback.format_exc())
             return None
+
 
     def _determine_optimal_forecast_horizon(self, model_name: str, data: pd.DataFrame) -> int:
         """
@@ -302,8 +330,11 @@ class ModelInferenceService:
         model_type_map = {
             'lightgbm': ModelType.LIGHTGBM,
             'prophet': ModelType.PROPHET,
-            'lstm': ModelType.LSTM, 
+            # 'lstm': ModelType.LSTM,  # DISABLED: LSTM support removed
             'xgboost': ModelType.XGBOOST,
+            'catboost': ModelType.CATBOOST,    
+            'sklearn': ModelType.SKLEARN,      
+            'histgradientboosting': ModelType.SKLEARN,  # Alias
             'custom': ModelType.CUSTOM
         }
         

@@ -1,82 +1,442 @@
 # app/knowledge_base/rule_layer/model_selection_rules.yaml
-description: Fixed model selection rules with case-insensitive column matching
+# Updated: Comprehensive model selection with CatBoost and Sklearn support
+description: Enhanced model selection rules with CatBoost, Sklearn, and improved frequency detection
+version: '3.0'
+
 rules:
-  # High-priority retail-specific rules
+  # ============================================================================
+  # HIGH PRIORITY: NEW CatBoost Models (Automatic Categorical Handling)
+  # ============================================================================
+  
+  - name: catboost_monthly_shop_sales
+    priority: 12  # Higher priority than LightGBM for categorical data
+    description: CatBoost for monthly shop-level sales with automatic categorical handling
+    condition: |
+      (
+        # Frequency detection: Monthly data
+        (
+          dataset_info.get('requested_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('effective_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('data_inferred_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          any('month' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Shop-level data detection
+        (
+          any('shop' in str(col).lower() or 'store' in str(col).lower() 
+              for col in dataset_info.get('columns', []))
+        ) and
+        # Sales data detection
+        (
+          any('sales' in str(col).lower() or 'revenue' in str(col).lower()
+              for col in dataset_info.get('columns', []))
+        ) and
+        # Categorical features present (CatBoost strength)
+        (
+          len([col for col in dataset_info.get('columns', []) 
+               if any(cat in str(col).lower() for cat in ['category', 'type', 'segment', 'region', 'quarter'])]) >= 2 or
+          dataset_info.get('categorical_columns_count', 0) >= 2
+        ) and
+        dataset_info.get('row_count', 0) >= 12
+      )
+    action: "model_name = 'Monthly_Shop_Sales_Forecaster_CatBoost'"
+    message: "✅ CatBoost Monthly - Optimal for shop-level data with categorical features, automatic encoding"
+    debug_info:
+      frequency: "dataset_info.get('effective_frequency', 'unknown')"
+      shop_columns: "[col for col in dataset_info.get('columns', []) if 'shop' in str(col).lower() or 'store' in str(col).lower()]"
+      categorical_columns: "[col for col in dataset_info.get('columns', []) if any(cat in str(col).lower() for cat in ['category', 'type', 'segment', 'region', 'quarter'])]"
+      row_count: "dataset_info.get('row_count', 0)"
+      model_strengths: "automatic_categorical_handling, robust_to_missing_values"
+
+  # ============================================================================
+  # HIGH PRIORITY: NEW Sklearn Models (Superstore Weekly)
+  # ============================================================================
+  
+  - name: sklearn_superstore_weekly
+    priority: 11
+    description: Sklearn HistGradientBoosting for Superstore weekly sales with category/region/segment dimensions
+    condition: |
+      (
+        # Frequency detection: Weekly data
+        (
+          dataset_info.get('requested_frequency', '').lower() in ['weekly', 'w', 'week', 'weeks'] or
+          dataset_info.get('effective_frequency', '').lower() in ['weekly', 'w', 'week', 'weeks'] or
+          dataset_info.get('frequency', '').lower() in ['weekly', 'w', 'week', 'weeks'] or
+          dataset_info.get('data_inferred_frequency', '').lower() in ['weekly', 'w', 'week', 'weeks'] or
+          any('week' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Superstore pattern detection: Category + Region + Segment
+        (
+          any('category' in str(col).lower() for col in dataset_info.get('columns', [])) and
+          any('region' in str(col).lower() for col in dataset_info.get('columns', [])) and
+          any('segment' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Sales and business metrics
+        (
+          any('sales' in str(col).lower() for col in dataset_info.get('columns', [])) and
+          any(metric in ' '.join([str(col).lower() for col in dataset_info.get('columns', [])])
+              for metric in ['profit', 'quantity', 'discount'])
+        ) and
+        dataset_info.get('row_count', 0) >= 52  # Minimum 1 year of weekly data
+      )
+    action: "model_name = 'Superstore_Weekly_Sales_Forecaster'"
+    message: "✅ Sklearn Superstore - Optimized for weekly category/region/segment sales patterns"
+    debug_info:
+      frequency: "dataset_info.get('effective_frequency', 'unknown')"
+      has_category: "any('category' in str(col).lower() for col in dataset_info.get('columns', []))"
+      has_region: "any('region' in str(col).lower() for col in dataset_info.get('columns', []))"
+      has_segment: "any('segment' in str(col).lower() for col in dataset_info.get('columns', []))"
+      business_metrics: "[col for col in dataset_info.get('columns', []) if any(metric in str(col).lower() for metric in ['sales', 'profit', 'quantity', 'discount'])]"
+      row_count: "dataset_info.get('row_count', 0)"
+      model_strengths: "weekly_patterns, multi_dimensional_forecasting"
+
+  # ============================================================================
+  # HIGH PRIORITY: Retail-Specific Models (Shop/Store Level)
+  # ============================================================================
+  
   - name: monthly_lightgbm_forecasting
     priority: 10
-    description: Select LightGBM monthly sales forecaster for shop-level monthly data
-    condition: >
-      dataset_info.get('frequency') == 'monthly'
-      and dataset_info.get('granularity') == 'shop_level'
-      and dataset_info.get('row_count', 0) >= 12
-      and any(col.lower() in ['shop_id', 'store_id'] for col in dataset_info.get('columns', []))
+    description: LightGBM for monthly shop-level or transaction-level sales forecasting
+    condition: |
+      (
+        # Frequency detection: Monthly data
+        (
+          dataset_info.get('requested_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('effective_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('data_inferred_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          any('month' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Shop-level OR transaction-level data detection (flexible)
+        (
+          # Traditional shop/store columns
+          any('shop' in str(col).lower() or 'store' in str(col).lower() 
+              for col in dataset_info.get('columns', [])) or
+          # Transaction-level patterns (Customer + Location can be treated like shop-level after aggregation)
+          (any('customer' in str(col).lower() for col in dataset_info.get('columns', [])) and
+           any('location' in str(col).lower() for col in dataset_info.get('columns', []))) or
+          # Location-only pattern (can aggregate by location)
+          any('location' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Sales data detection (flexible)
+        (
+          any('sales' in str(col).lower() or 'revenue' in str(col).lower() or 'pieces' in str(col).lower() or 'quantity' in str(col).lower()
+              for col in dataset_info.get('columns', []))
+        ) and
+        dataset_info.get('row_count', 0) >= 12
+      )
     action: "model_name = 'Monthly_Shop_Sales_Forecaster'"
-    message: LightGBM monthly forecaster selected - optimized for monthly shop sales
-    
+    message: "✅ LightGBM Monthly - Optimized for monthly sales patterns (shop-level or transaction-level)"
+    debug_info:
+      frequency: "dataset_info.get('effective_frequency', 'unknown')"
+      shop_columns: "[col for col in dataset_info.get('columns', []) if 'shop' in str(col).lower() or 'store' in str(col).lower()]"
+      transaction_columns: "[col for col in dataset_info.get('columns', []) if 'customer' in str(col).lower() or 'location' in str(col).lower()]"
+      row_count: "dataset_info.get('row_count', 0)"
+
   - name: daily_lightgbm_forecasting
     priority: 10
-    description: Select LightGBM daily sales forecaster for shop-level daily data
-    condition: >
-      dataset_info.get('frequency') == 'daily'
-      and dataset_info.get('granularity') == 'shop_level'
-      and dataset_info.get('row_count', 0) >= 30
-      and any(col.lower() in ['shop_id', 'store_id'] for col in dataset_info.get('columns', []))
+    description: LightGBM for daily shop-level sales forecasting
+    condition: |
+      (
+        # Frequency detection: Daily data
+        (
+          dataset_info.get('requested_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+          dataset_info.get('effective_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+          dataset_info.get('frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+          dataset_info.get('data_inferred_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+          any('day' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Shop-level data detection
+        (
+          any('shop' in str(col).lower() or 'store' in str(col).lower() 
+              for col in dataset_info.get('columns', []))
+        ) and
+        dataset_info.get('row_count', 0) >= 30
+      )
     action: "model_name = 'Daily_Shop_Sales_Forecaster'"
-    message: LightGBM daily forecaster selected - optimized for daily shop sales
+    message: "✅ LightGBM Daily - Optimized for daily shop-level sales patterns"
+    debug_info:
+      frequency: "dataset_info.get('effective_frequency', 'unknown')"
+      shop_columns: "[col for col in dataset_info.get('columns', []) if 'shop' in str(col).lower() or 'store' in str(col).lower()]"
+      row_count: "dataset_info.get('row_count', 0)"
 
-  # LSTM for transaction-level revenue forecasting
-  - name: lstm_transaction_revenue_forecasting
-    priority: 9
-    description: Select LSTM for daily transaction-level revenue forecasting
-    condition: >
-      dataset_info.get('frequency') == 'daily'
-      and dataset_info.get('granularity') == 'transaction_level'
-      and dataset_info.get('row_count', 0) >= 30
-      and any(col in dataset_info.get('columns', []) for col in ['Customer', 'customer'])
-      and any(col in dataset_info.get('columns', []) for col in ['Location', 'location'])
-      and any(col in dataset_info.get('columns', []) for col in ['BusinessType', 'business_type'])
-      and any(col in dataset_info.get('columns', []) for col in ['TotalRevenue', 'revenue', 'Revenue'])
-    action: "model_name = 'LSTM Daily TotalRevenue Forecaster'"
-    message: LSTM selected - optimized for customer/location/business type revenue patterns
+  # ============================================================================
+  # HIGH PRIORITY: Transaction-Level Revenue Models
+  # ============================================================================
+  
+  # LSTM ARCHIVED: LSTM executor moved to archive/executors/deprecated/ and model marked inactive in database
+  # Model "LSTM Daily TotalRevenue Forecaster" is inactive (model_id: 7, is_active: 0)
+  # - name: lstm_transaction_revenue_forecasting
+  #   priority: 9
+  #   description: LSTM for daily transaction-level revenue with customer/location/business type
+  #   condition: |
+  #     (
+  #       # Frequency detection: Daily data
+  #       (
+  #         dataset_info.get('requested_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+  #         dataset_info.get('effective_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+  #         dataset_info.get('frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+  #         dataset_info.get('data_inferred_frequency', '').lower() in ['daily', 'd', 'day', 'days'] or
+  #         any('day' in str(col).lower() for col in dataset_info.get('columns', []))
+  #       ) and
+  #       # Transaction-level pattern: Customer + Location + Business Type
+  #       (
+  #         any('customer' in str(col).lower() for col in dataset_info.get('columns', [])) and
+  #         any('location' in str(col).lower() for col in dataset_info.get('columns', [])) and
+  #         any('business' in str(col).lower() for col in dataset_info.get('columns', []))
+  #       ) and
+  #       # Revenue detection
+  #       (
+  #         any('revenue' in str(col).lower() or 'total' in str(col).lower()
+  #             for col in dataset_info.get('columns', []))
+  #       ) and
+  #       dataset_info.get('row_count', 0) >= 60  # LSTM needs more data
+  #     )
+  #   action: "model_name = 'LSTM Daily TotalRevenue Forecaster'"
+  #   message: "✅ LSTM Revenue - Sequence modeling for transaction-level revenue patterns"
+  #   debug_info:
+  #     frequency: "dataset_info.get('effective_frequency', 'unknown')"
+  #     has_customer: "any('customer' in str(col).lower() for col in dataset_info.get('columns', []))"
+  #     has_location: "any('location' in str(col).lower() for col in dataset_info.get('columns', []))"
+  #     has_business: "any('business' in str(col).lower() for col in dataset_info.get('columns', []))"
+  #     row_count: "dataset_info.get('row_count', 0)"
+  #     model_strengths: "sequence_patterns, temporal_dependencies"
 
-  # XGBoost for monthly pieces forecasting (multi-location)
+  # ============================================================================
+  # HIGH PRIORITY: Inventory/Pieces Forecasting
+  # ============================================================================
+  
   - name: xgboost_location_pieces_forecasting
     priority: 9
-    description: Select XGBoost for monthly location-level pieces forecasting
-    condition: >
-      dataset_info.get('frequency') == 'monthly'
-      and dataset_info.get('row_count', 0) >= 12
-      and any(col in dataset.get('columns', []) for col in ['Location', 'location'])
-      and any(col in dataset.get('columns', []) for col in ['NumberOfPieces', 'pieces', 'Pieces'])
+    description: XGBoost for monthly location-level pieces/inventory forecasting
+    condition: |
+      (
+        # Frequency detection: Monthly data
+        (
+          dataset_info.get('requested_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('effective_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          dataset_info.get('data_inferred_frequency', '').lower() in ['monthly', 'm', 'me', 'month', 'months'] or
+          any('month' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Location detection
+        (
+          any('location' in str(col).lower() or 'region' in str(col).lower() or 
+              'warehouse' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Pieces/Quantity detection
+        (
+          any('piece' in str(col).lower() or 'quantity' in str(col).lower() or 
+              'qty' in str(col).lower() or 'inventory' in str(col).lower()
+              for col in dataset_info.get('columns', []))
+        ) and
+        dataset_info.get('row_count', 0) >= 12
+      )
     action: "model_name = 'XGBoost Multi-Location NumberOfPieces Forecaster'"
-    message: XGBoost selected - optimized for multi-location inventory planning
-    
-  # Prophet for various time series scenarios
-  - name: prophet_aggregate_forecasting
-    priority: 8
-    description: Select Prophet for aggregate-level time series data
-    condition: >
-      dataset_info.get('frequency') in ['daily', 'weekly', 'monthly']
-      and dataset_info.get('row_count', 0) >= 30
-      and dataset_info.get('granularity') not in ['shop_level', 'store_level']
-    action: "model_name = 'Supply_Chain_Prophet_Forecaster'"
-    message: Prophet selected - handles aggregate time series with trends and seasonality
-    
-  - name: prophet_missing_data_handling
-    priority: 7
-    description: Select Prophet for data with missing values
-    condition: >
-      dataset_info.get('missing_percentage', 0) > 0.1
-      and dataset_info.get('frequency') in ['daily', 'weekly', 'monthly']
-    action: "model_name = 'Supply_Chain_Prophet_Forecaster'"
-    message: Prophet selected - robust to missing data
+    message: "✅ XGBoost Inventory - Optimized for location-level inventory forecasting"
+    debug_info:
+      frequency: "dataset_info.get('effective_frequency', 'unknown')"
+      location_columns: "[col for col in dataset_info.get('columns', []) if any(loc in str(col).lower() for loc in ['location', 'region', 'warehouse'])]"
+      quantity_columns: "[col for col in dataset_info.get('columns', []) if any(qty in str(col).lower() for qty in ['pieces', 'quantity', 'qty', 'inventory'])]"
+      row_count: "dataset_info.get('row_count', 0)"
 
-  # Fallback rule - FIXED MODEL NAME
+  # ============================================================================
+  # MEDIUM PRIORITY: Model Selection by Data Characteristics
+  # ============================================================================
+  
+  - name: catboost_categorical_heavy
+    priority: 8
+    description: CatBoost for datasets with many categorical features
+    condition: |
+      (
+        # High categorical feature count
+        (
+          dataset_info.get('categorical_columns_count', 0) >= 3 or
+          len([col for col in dataset_info.get('columns', []) 
+               if any(cat in str(col).lower() for cat in ['category', 'type', 'segment', 'region', 'status', 'flag'])]) >= 3
+        ) and
+        # Sufficient data
+        dataset_info.get('row_count', 0) >= 20 and
+        # Not already matched by more specific rules
+        not any(rule in dataset_info.get('matched_rules', []) for rule in 
+                ['catboost_monthly_shop_sales', 'sklearn_superstore_weekly'])
+      )
+    action: "model_name = 'Monthly_Shop_Sales_Forecaster_CatBoost'"
+    message: "✅ CatBoost General - Selected for {categorical_count} categorical features"
+    debug_info:
+      categorical_count: "dataset_info.get('categorical_columns_count', len([col for col in dataset_info.get('columns', []) if any(cat in str(col).lower() for cat in ['category', 'type', 'segment', 'region', 'status', 'flag'])]))"
+      row_count: "dataset_info.get('row_count', 0)"
+      model_strengths: "automatic_categorical_encoding, missing_value_robustness"
+
+  - name: sklearn_mixed_data_types
+    priority: 7
+    description: Sklearn for mixed data types with manual encoding
+    condition: |
+      (
+        # Mixed data types present - simplified check without pandas dependency
+        (
+          len([col for col in dataset_info.get('columns', []) 
+               if any(cat in str(col).lower() for cat in ['category', 'type', 'segment'])]) >= 1 and
+          # Check for numeric columns by common numeric column name patterns
+          len([col for col in dataset_info.get('columns', []) 
+               if any(num in str(col).lower() for num in ['count', 'revenue', 'sales', 'price', 'amount', 'quantity', 'pieces', 'total', 'sum', 'avg', 'mean'])]) >= 2
+        ) and
+        # Weekly or monthly frequency preferred for Superstore model
+        (
+          dataset_info.get('effective_frequency', '').lower() in ['weekly', 'monthly', 'w', 'm'] or
+          True  # Fallback for any frequency
+        ) and
+        dataset_info.get('row_count', 0) >= 30 and
+        # Not already matched by more specific rules
+        not any(rule in dataset_info.get('matched_rules', []) for rule in 
+                ['sklearn_superstore_weekly', 'catboost_monthly_shop_sales'])
+      )
+    action: "model_name = 'Superstore_Weekly_Sales_Forecaster'"
+    message: "✅ Sklearn General - Handles mixed data types with encoding"
+    debug_info:
+      categorical_count: "len([col for col in dataset_info.get('columns', []) if any(cat in str(col).lower() for cat in ['category', 'type', 'segment'])])"
+      numeric_count: "len([col for col in dataset_info.get('columns', []) if any(num in str(col).lower() for num in ['count', 'revenue', 'sales', 'price', 'amount', 'quantity', 'pieces', 'total', 'sum', 'avg', 'mean'])])"
+      row_count: "dataset_info.get('row_count', 0)"
+
+  # ============================================================================
+  # MEDIUM PRIORITY: Prophet Models
+  # ============================================================================
+  
+  - name: prophet_aggregate_forecasting
+    priority: 6
+    description: Prophet for aggregate time series with trends/seasonality
+    condition: |
+      (
+        # Aggregate data (no shop/customer/location dimensions)
+        (
+          not any('shop' in str(col).lower() for col in dataset_info.get('columns', [])) and
+          not any('customer' in str(col).lower() for col in dataset_info.get('columns', [])) and
+          not any('location' in str(col).lower() for col in dataset_info.get('columns', []))
+        ) and
+        # Time series characteristics
+        dataset_info.get('row_count', 0) >= 30 and
+        len(dataset_info.get('columns', [])) <= 5  # Relatively simple structure
+      )
+    action: "model_name = 'Supply_Chain_Prophet_Forecaster'"
+    message: "✅ Prophet - Flexible for aggregate time series with seasonality"
+    debug_info:
+      is_aggregate: "True"
+      row_count: "dataset_info.get('row_count', 0)"
+      column_count: "len(dataset_info.get('columns', []))"
+
+  - name: prophet_missing_data
+    priority: 5
+    description: Prophet for datasets with significant missing data
+    condition: |
+      (
+        dataset_info.get('missing_percentage', 0) > 15 and
+        dataset_info.get('row_count', 0) >= 20
+      )
+    action: "model_name = 'Supply_Chain_Prophet_Forecaster'"
+    message: "✅ Prophet - Robust to {missing_percentage}% missing data"
+    debug_info:
+      missing_percentage: "dataset_info.get('missing_percentage', 0)"
+      row_count: "dataset_info.get('row_count', 0)"
+
+  # ============================================================================
+  # FALLBACK RULES
+  # ============================================================================
+  
+  - name: fallback_catboost_general
+    priority: 3
+    description: CatBoost fallback for general use cases
+    condition: |
+      (
+        dataset_info.get('row_count', 0) >= 20 and
+        not any(rule in dataset_info.get('matched_rules', []) for rule in 
+                ['catboost_monthly_shop_sales', 'catboost_categorical_heavy'])
+      )
+    action: "model_name = 'Monthly_Shop_Sales_Forecaster_CatBoost'"
+    message: "⚠️ CatBoost Fallback - General purpose with automatic feature handling"
+    debug_info:
+      reason: "general_fallback"
+      row_count: "dataset_info.get('row_count', 0)"
+
+  - name: fallback_sklearn_general
+    priority: 2
+    description: Sklearn fallback for remaining cases
+    condition: |
+      (
+        dataset_info.get('row_count', 0) >= 20 and
+        not any(rule in dataset_info.get('matched_rules', []) for rule in 
+                ['sklearn_superstore_weekly', 'sklearn_mixed_data_types', 'catboost_monthly_shop_sales'])
+      )
+    action: "model_name = 'Superstore_Weekly_Sales_Forecaster'"
+    message: "⚠️ Sklearn Fallback - Versatile for various data patterns"
+    debug_info:
+      reason: "sklearn_fallback"
+      row_count: "dataset_info.get('row_count', 0)"
+
   - name: fallback_prophet
     priority: 1
-    description: Prophet as last resort for any time series data
-    condition: "dataset_info.get('row_count', 0) >= 20"
+    description: Prophet as final fallback
+    condition: |
+      (
+        dataset_info.get('row_count', 0) >= 20
+      )
     action: "model_name = 'Supply_Chain_Prophet_Forecaster'"
-    message: Prophet selected as reliable fallback option
+    message: "⚠️ Prophet Final Fallback - Most flexible option"
+    debug_info:
+      reason: "final_fallback"
+      row_count: "dataset_info.get('row_count', 0)"
 
-version: '2.1'
+# ============================================================================
+# MODEL CHARACTERISTICS (for reference)
+# ============================================================================
+model_characteristics:
+  catboost:
+    strengths: ["automatic_categorical_handling", "missing_value_robustness", "no_feature_encoding_needed"]
+    best_for: ["categorical_features", "missing_data", "tabular_data"]
+    file_extensions: [".cbm", ".pkl"]
+    
+  sklearn:
+    strengths: ["versatile", "well_documented", "large_ecosystem", "interpretable"]
+    best_for: ["mixed_data_types", "prototyping", "ensemble_methods"]
+    file_extensions: [".pkl", ".joblib"]
+    
+  lightgbm:
+    strengths: ["fast_training", "good_accuracy", "handles_large_datasets"]
+    best_for: ["numerical_features", "large_datasets", "shop_level_data"]
+    file_extensions: [".pkl", ".txt"]
+    
+  xgboost:
+    strengths: ["robust", "good_performance", "feature_importance"]
+    best_for: ["structured_data", "inventory_forecasting", "location_data"]
+    file_extensions: [".pkl", ".json"]
+    
+  # LSTM ARCHIVED: LSTM support removed - executor archived to archive/executors/deprecated/
+  # Model marked inactive in database (2025-11-16)
+  # lstm:
+  #   strengths: ["sequence_modeling", "temporal_patterns", "multivariate_support"]
+  #   best_for: ["time_series", "transaction_data", "revenue_forecasting"]
+  #   file_extensions: [".h5", ".keras"]
+    
+  prophet:
+    strengths: ["seasonality_handling", "missing_data_robustness", "interpretable"]
+    best_for: ["aggregate_data", "seasonal_patterns", "missing_data"]
+    file_extensions: [".pkl", ".json"]
+
+# ============================================================================
+# FREQUENCY AND DATA PATTERN DETECTION
+# ============================================================================
+detection_patterns:
+  frequency:
+    daily: ["daily", "d", "day", "days", "date"]
+    weekly: ["weekly", "w", "week", "weeks"]
+    monthly: ["monthly", "m", "me", "month", "months"]
+    
+  granularity:
+    shop_level: ["shop", "store", "retail", "outlet"]
+    customer_level: ["customer", "client", "buyer"]
+    location_level: ["location", "region", "warehouse", "area"]
+    transaction_level: ["transaction", "order", "txn", "invoice"]
+    
+  data_type:
+    sales: ["sales", "revenue", "amount", "total"]
+    inventory: ["pieces", "quantity", "qty", "inventory", "stock"]
+    categorical: ["category", "type", "segment", "region", "status"]

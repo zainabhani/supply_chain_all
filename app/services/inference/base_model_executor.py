@@ -20,8 +20,10 @@ class ModelType(Enum):
     """Supported model types"""
     LIGHTGBM = "lightgbm"
     PROPHET = "prophet"
-    LSTM = "lstm"
+    # LSTM = "lstm"  # DISABLED: LSTM support removed
     XGBOOST = "xgboost"
+    CATBOOST = "catboost"
+    SKLEARN = "sklearn"
     CUSTOM = "custom"
 
 
@@ -76,8 +78,16 @@ class BaseModelExecutor(ABC):
         pass
     
     @abstractmethod
-    def validate_input(self, data: pd.DataFrame) -> bool:
-        """Validate input data meets model requirements"""
+    def validate_input(self, data: pd.DataFrame) -> Union[bool, Tuple[bool, Optional[Dict[str, Any]]]]:
+        """
+        Validate input data meets model requirements
+        
+        Returns:
+            bool: Simple validation (for backward compatibility)
+            OR
+            Tuple[bool, Optional[Dict]]: (is_valid, validation_details)
+                If invalid, validation_details contains recommendations and format info
+        """
         pass
     
     @abstractmethod
@@ -102,31 +112,152 @@ class BaseModelExecutor(ABC):
         """
         logger.info(f"🚀 Executing {self.metadata.model_name} for {horizon} periods")
         
+        # 🔍 DEBUG: Track feature count at execute entry
+        if data is not None and hasattr(data, 'columns'):
+            feature_count = len(data.columns)
+            logger.info(f"🔍 [FEATURE TRACKING] execute() entry - Feature count: {feature_count}")
+            logger.debug(f"   Columns: {list(data.columns)}")
+        
         # Validation
         if not self._is_loaded:
             raise RuntimeError(f"Model {self.metadata.model_name} not loaded")
         
-        if not self.validate_input(data):
+        validation_result = self.validate_input(data)
+        # Handle both old (bool) and new (tuple) return signatures
+        if isinstance(validation_result, tuple):
+            is_valid, validation_details = validation_result
+            if not is_valid and validation_details:
+                # Format detailed error message with recommendations
+                error_msg = f"Dataset validation failed for {self.metadata.model_name}\n"
+                error_msg += f"\nIssues:\n"
+                for issue in validation_details.get("issues", []):
+                    error_msg += f"  - {issue}\n"
+                
+                if validation_details.get("recommendations"):
+                    error_msg += f"\nRecommendations:\n"
+                    for rec in validation_details["recommendations"]:
+                        error_msg += f"  - {rec}\n"
+                
+                if validation_details.get("required_format"):
+                    fmt = validation_details["required_format"]
+                    error_msg += f"\nRequired Format:\n"
+                    if fmt.get("required_columns"):
+                        error_msg += f"  Required Columns:\n"
+                        for key, desc in fmt["required_columns"].items():
+                            error_msg += f"    - {key}: {desc}\n"
+                    if fmt.get("recommended_columns"):
+                        error_msg += f"  Recommended Columns:\n"
+                        for key, desc in fmt["recommended_columns"].items():
+                            error_msg += f"    - {key}: {desc}\n"
+                    if fmt.get("example_format"):
+                        error_msg += f"  Example Format:\n"
+                        import json
+                        error_msg += f"    {json.dumps(fmt['example_format'], indent=6)}\n"
+                
+                if validation_details.get("current_columns"):
+                    error_msg += f"\nCurrent Columns: {', '.join(validation_details['current_columns'][:10])}"
+                    if len(validation_details["current_columns"]) > 10:
+                        error_msg += f" ... (and {len(validation_details['current_columns']) - 10} more)"
+                
+                # Store validation details in exception for API to access
+                error = ValueError(error_msg)
+                error.validation_details = validation_details  # Attach for API access
+                raise error
+            elif not is_valid:
+                raise ValueError(f"Input validation failed for {self.metadata.model_name}")
+        elif not validation_result:
             raise ValueError(f"Input validation failed for {self.metadata.model_name}")
         
         # Execute pipeline
         try:
+            # 🔍 DEBUG: Track feature count before preprocessing
+            if data is not None and hasattr(data, 'columns'):
+                feature_count = len(data.columns)
+                logger.info(f"🔍 [FEATURE TRACKING] Before preprocess() - Feature count: {feature_count}")
+            
             # 1. Preprocess
             preprocessed = self.preprocess(data, horizon)
-            logger.info(f"   ✅ Preprocessing complete")
+            
+            # 🔍 DEBUG: Track feature count after preprocessing
+            if preprocessed is not None and hasattr(preprocessed, 'columns'):
+                feature_count = len(preprocessed.columns)
+                logger.info(f"🔍 [FEATURE TRACKING] After preprocess() - Feature count: {feature_count}")
+                logger.info(f"   ✅ Preprocessing complete: {preprocessed.shape}")
+                logger.debug(f"   Preprocessed columns: {list(preprocessed.columns)}")
+            else:
+                logger.warning(f"   ⚠️ Preprocessed data is None or has no columns!")
+            
+            # 🔍 DEBUG: Track feature count before predict
+            if preprocessed is not None and hasattr(preprocessed, 'columns'):
+                feature_count = len(preprocessed.columns)
+                logger.info(f"🔍 [FEATURE TRACKING] Before predict() - Feature count: {feature_count}")
+                logger.debug(f"   Columns going to predict: {list(preprocessed.columns)}")
             
             # 2. Predict
             raw_predictions = self.predict(preprocessed, horizon)
-            logger.info(f"   ✅ Inference complete")
+            logger.info(f"   ✅ Inference complete: {len(raw_predictions) if raw_predictions is not None else 'None'} predictions")
             
             # 3. Postprocess
-            result = self.postprocess(raw_predictions)
+            postprocess_result = self.postprocess(raw_predictions, horizon)
             logger.info(f"   ✅ Postprocessing complete")
+            
+            # ✅ CRITICAL FIX: Convert dictionary to ForecastResult if needed
+            # Some executors (like LightGBM) return Dict[str, Any] instead of ForecastResult
+            if isinstance(postprocess_result, dict):
+                logger.debug(f"   Converting postprocess dict to ForecastResult")
+                # Convert numpy types to native Python types
+                import numpy as np
+                horizon_val = postprocess_result.get('horizon', horizon)
+                if isinstance(horizon_val, (np.integer, np.int_, np.intc, np.intp, np.int8,
+                                            np.int16, np.int32, np.int64, np.uint8, np.uint16,
+                                            np.uint32, np.uint64)):
+                    horizon_val = int(horizon_val)
+                
+                result = ForecastResult(
+                    predictions=postprocess_result.get('predictions', []),
+                    confidence_intervals=postprocess_result.get('confidence_intervals'),
+                    model_name=postprocess_result.get('model_name', self.metadata.model_name),
+                    execution_time=postprocess_result.get('execution_time', 0.0),
+                    metadata={
+                        'forecast_horizon': horizon_val,  # Ensure native Python int
+                        'model_name': self.metadata.model_name,
+                        'model_type': postprocess_result.get('model_type', self.metadata.model_type.value),
+                        **postprocess_result.get('metadata', {})  # Merge any additional metadata from postprocess
+                    }
+                )
+            elif isinstance(postprocess_result, ForecastResult):
+                # Already a ForecastResult, use as-is
+                result = postprocess_result
+            else:
+                # Unexpected type - try to convert or raise error
+                logger.warning(f"   ⚠️ Unexpected postprocess return type: {type(postprocess_result)}")
+                # Try to create ForecastResult with minimal info
+                result = ForecastResult(
+                    predictions=[],
+                    model_name=self.metadata.model_name,
+                    metadata={
+                        'forecast_horizon': horizon,
+                        'model_name': self.metadata.model_name,
+                        'model_type': self.metadata.model_type.value,
+                        'postprocess_type': str(type(postprocess_result))
+                    }
+                )
+            
+            # 🔍 DEBUG: Final feature tracking summary
+            logger.info(f"🔍 [FEATURE TRACKING] Pipeline summary:")
+            logger.info(f"   Entry features: {len(data.columns) if data is not None and hasattr(data, 'columns') else 'N/A'}")
+            logger.info(f"   After preprocess: {len(preprocessed.columns) if preprocessed is not None and hasattr(preprocessed, 'columns') else 'N/A'}")
+            logger.info(f"   Predictions: {len(raw_predictions) if raw_predictions is not None else 'N/A'}")
+            logger.info(f"   Result type: {type(result).__name__}")
+            logger.info(f"   Result predictions count: {len(result.predictions) if result.predictions else 0}")
             
             return result
             
         except Exception as e:
             logger.error(f"❌ Execution failed: {e}")
+            # 🔍 DEBUG: Log feature counts even on error
+            if data is not None and hasattr(data, 'columns'):
+                logger.error(f"🔍 [FEATURE TRACKING] Error occurred with {len(data.columns)} input features")
             raise
     
     

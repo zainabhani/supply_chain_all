@@ -1,0 +1,13 @@
+{
+  "name": "testmodel_monthly_forecasting",
+  "priority": 8,
+  "description": "Testmodel for monthly revenue forecasting",
+  "condition": "\n                (\n                    dataset_info.get('effective_frequency', '').lower() in ['monthly'] and\n                    any('revenue' in str(col).lower() for col in dataset_info.get('columns', [])) and\n                    dataset_info.get('row_count', 0) >= 30\n                )\n            ",
+  "action": "model_name = 'TestModel_Forecaster'",
+  "message": "[SUCCESS] Testmodel - Selected for monthly revenue patterns",
+  "debug_info": {
+    "frequency": "dataset_info.get('effective_frequency', 'unknown')",
+    "target_detected": "any('revenue' in str(col).lower() for col in dataset_info.get('columns', []))",
+    "model_strengths": "testmodel_capabilities"
+  }
+}

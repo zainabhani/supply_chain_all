@@ -171,7 +171,7 @@ class ModelRepository:
             return None
     
     def _verify_model_exists(self, model_name: str) -> bool:
-        """Verify that a model exists in the database"""
+        """Verify that a model exists in the database - UPDATED with new models"""
         try:
             if self:
                 model_info = self.get_model_by_name(model_name)
@@ -179,17 +179,20 @@ class ModelRepository:
             
             # Fallback: Check if model name looks reasonable
             valid_model_names = [
-                "LightGBM Daily Sales Forecaster",
-                "LightGBM Monthly Sales Forecaster", 
-                "LSTM Revenue Forecaster",
-                "Prophet Order Forecaster",
-                "XGBoost Multi-Location NumberOfPieces Forecaster"
+                "Daily_Shop_Sales_Forecaster",
+                "Monthly_Shop_Sales_Forecaster", 
+                # "LSTM Daily TotalRevenue Forecaster",  # DISABLED: LSTM support removed
+                "Supply_Chain_Prophet_Forecaster",
+                "XGBoost Multi-Location NumberOfPieces Forecaster",
+                "Monthly_Shop_Sales_Forecaster_CatBoost",  # NEW
+                "HistGradientBoostingRegressor"  # NEW
             ]
             return model_name in valid_model_names
             
         except Exception as e:
             logger.warning(f"⚠️ Could not verify model existence for {model_name}: {e}")
             return False
+
 
     def _parse_json_field(self, field_value: Any) -> Any:
         """Parse JSON string fields"""
@@ -269,12 +272,32 @@ class ModelRepository:
             metadata['frequency'] = 'none'
             metadata['date_column'] = None
         
-        # ✅ EXTRACT TARGET VARIABLE CANDIDATES
+        # ✅ EXTRACT TARGET VARIABLE CANDIDATES with business-relevant prioritization
         numeric_cols = data.select_dtypes(include=['number']).columns.tolist()
-        target_candidates = [col for col in numeric_cols 
-                            if col.lower() in ['sales', 'revenue', 'totalrevenue', 
-                                            'demand', 'numberofpieces', 'pieces', 
-                                            'orders', 'quantity', 'y', 'value']]
+        
+        # Business-relevant targets (higher priority for business decision-making)
+        business_targets = ['totalrevenue', 'total_revenue', 'revenue', 'sales', 'total_sales',
+                           'demand', 'orders', 'value', 'amount']
+        # Operational targets (lower priority)
+        operational_targets = ['numberofpieces', 'pieces', 'quantity', 'qty', 'count', 'cnt', 'y']
+        
+        # Prioritize business-relevant targets first
+        target_candidates = []
+        columns_lower = [col.lower() for col in numeric_cols]
+        
+        # Add business-relevant targets first
+        for target in business_targets:
+            if target in columns_lower:
+                idx = columns_lower.index(target)
+                target_candidates.append(numeric_cols[idx])
+        
+        # Then add operational targets (only if not already included)
+        for target in operational_targets:
+            if target in columns_lower:
+                idx = columns_lower.index(target)
+                if numeric_cols[idx] not in target_candidates:
+                    target_candidates.append(numeric_cols[idx])
+        
         metadata['target_candidates'] = target_candidates
         
         logger.info(f"📊 Dataset metadata extracted:")

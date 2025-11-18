@@ -1,0 +1,13 @@
+# Archive directory - track archived files but ignore temporary files
+
+# Ignore temporary and log files
+*.tmp
+*.log
+*.bak
+*.swp
+*~
+
+# Keep .gitkeep files and README.md
+!.gitkeep
+!README.md
+

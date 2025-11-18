@@ -284,22 +284,49 @@ class SmartModelDiscovery:
         return list(set(features))
     
     def _extract_target_variable(self, metadata: Dict, schema: Dict, frequency: str) -> str:
-        """Extract target variable name - FIXED to check correct fields"""
+        """
+        Extract target variable name from model metadata with business-relevant prioritization
         
-        # 1. Try use_case_profile first (most accurate)
+        Uses explicit target from model training objective (highest priority), then falls back
+        to business-relevant targets (revenue/sales) over operational metrics (quantity/pieces).
+        """
+        
+        # ✅ STEP 1: Try use_case_profile first (most accurate - explicit training objective)
+        # This is the explicit target the model was trained on
         use_case = metadata.get('use_case_profile', {})
         target = use_case.get('target_variable', '')  # ✅ CORRECT FIELD
         
         if target:
-            logger.debug(f"Target from use_case_profile: {target}")
+            logger.debug(f"✅ Target from model training objective (use_case_profile): {target}")
             return target
         
-        # 2. Try technical_specifications (for complex models like LSTM)
+        # ✅ STEP 2: Try technical_specifications (for complex models like LSTM)
         tech_specs = metadata.get('technical_specifications', {})
         input_req = tech_specs.get('input_requirements', {})
         
         # Check for required_columns that look like targets
+        # Prioritize business-relevant targets over operational metrics
         required_cols = input_req.get('required_columns', [])
+        
+        # Business-relevant targets (higher priority)
+        business_targets = ['totalrevenue', 'total_revenue', 'revenue', 'sales', 'total_sales', 
+                           'demand', 'orders', 'value', 'amount']
+        # Operational targets (lower priority)
+        operational_targets = ['numberofpieces', 'pieces', 'quantity', 'qty', 'count', 'cnt']
+        
+        # First try business-relevant targets
+        for col in required_cols:
+            if col.lower() in business_targets:
+                logger.debug(f"✅ Target from required_columns (business-relevant): {col}")
+                return col
+        
+        # Then try operational targets
+        for col in required_cols:
+            if col.lower() in operational_targets:
+                logger.debug(f"✅ Target from required_columns (operational): {col}")
+                return col
+        
+        # Generic fallback
         target_candidates = [col for col in required_cols 
                             if col.lower() in ['sales', 'revenue', 'totalrevenue', 
                                             'demand', 'numberofpieces', 'pieces', 
@@ -309,21 +336,21 @@ class SmartModelDiscovery:
             logger.debug(f"Target from required_columns: {target_candidates[0]}")
             return target_candidates[0]
         
-        # 3. Try schema
+        # ✅ STEP 3: Try schema
         if schema:
             target = schema.get('target_variable', '')
             if target:
                 logger.debug(f"Target from schema: {target}")
                 return target
         
-        # 4. Fallback based on frequency (legacy logic)
+        # ✅ STEP 4: Fallback based on frequency with business-relevant defaults
         fallback_map = {
-            'daily': 'daily_sales',
-            'monthly': 'monthly_sales',
-            'weekly': 'weekly_orders'
+            'daily': 'totalrevenue',  # Default to revenue for daily forecasting
+            'monthly': 'totalrevenue',  # Default to revenue for monthly forecasting
+            'weekly': 'sales'  # Default to sales for weekly forecasting
         }
-        fallback = fallback_map.get(frequency, 'target')
-        logger.warning(f"⚠️ Using fallback target: {fallback}")
+        fallback = fallback_map.get(frequency, 'totalrevenue')  # Default to revenue
+        logger.warning(f"⚠️ Using fallback target based on frequency: {fallback}")
         return fallback
     
     def _get_min_rows(self, frequency: str) -> int:

@@ -36,7 +36,7 @@ if __name__ == "__main__":
         print()
         print("Next steps:")
         print("1. Start FastAPI: uvicorn app.api.main:app --reload")
-        print("2. Start Streamlit: streamlit run streamlit_app/pages/ForecastWithAPI.py")
+        print("2. Start Streamlit: streamlit run frontend/streamlit_app/pages/ForecastWithAPI.py")
         
     except Exception as e:
         print(f"\n❌ ERROR: {e}")
